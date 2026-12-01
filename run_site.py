@@ -12,6 +12,7 @@ from email.utils import formatdate
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
@@ -409,6 +410,17 @@ def indexnow_key(key: str) -> PlainTextResponse:
 @app.api_route("/favicon.ico", methods=["GET", "HEAD"])
 def favicon() -> FileResponse:
     return FileResponse(STATIC_DIR / "images" / "icon-180.png", media_type="image/png")
+
+
+# Registered after the pages and before the files: /pr/2023/10/18/ → /pr/2023/10/18
+@app.api_route("/{path:path}/", methods=["GET", "HEAD"])
+def drop_trailing_slash(request: Request, path: str) -> RedirectResponse:
+    """Links with a trailing slash follow to the one address of the page, the one without it."""
+    # Exactly one leading slash: "//host" in a Location header would lead to another site.
+    target = "/" + quote(path.strip("/"))
+    if request.url.query:
+        target += f"?{request.url.query}"
+    return RedirectResponse(target, status_code=301)
 
 
 # Registered last: /mediana-research_aug2026.pdf, /mediana-research_082026.csv, /pr_1.pdf ...
