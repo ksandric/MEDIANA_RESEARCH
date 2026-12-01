@@ -44,6 +44,7 @@ DOWNLOAD_SUFFIXES = {".pdf", ".csv"}
 TITLE_TAG = re.compile(rb"<title>.*?</title>", re.S | re.I)
 DESCRIPTION_TAG = re.compile(rb'<meta\s+name="description"[^>]*>\s*', re.I)
 HTML_TAG = re.compile(rb"<html(?![^>]*\blang=)", re.I)
+CHARSET_TAG = re.compile(rb"<meta\s[^>]*charset=[^>]*>", re.I)
 RESEARCH_PDF = re.compile(rf"mediana-research_({'|'.join(MONTHS_EN)})(\d{{4}})\.pdf")
 DATA_CSV = re.compile(r"mediana-research_(0[1-9]|1[0-2])(\d{4})\.csv")
 EXPLORER_MARK = "<!--MX:EXPLORER-->"
@@ -220,7 +221,8 @@ def html_page(request: Request, path: Path, head: bytes) -> Response:
     if not path.is_file():
         raise HTTPException(status_code=404)
     stat = path.stat()
-    etag = '"' + hashlib.md5(f"{stat.st_mtime_ns}-{stat.st_size}-".encode() + head).hexdigest() + '"'
+    # "head-first" names the page layout: change it when the code below starts building pages differently.
+    etag = '"' + hashlib.md5(f"head-first-{stat.st_mtime_ns}-{stat.st_size}-".encode() + head).hexdigest() + '"'
     headers = {"ETag": etag, "Last-Modified": formatdate(stat.st_mtime, usegmt=True)}
     if etag in request.headers.get("if-none-match", ""):
         return Response(status_code=304, headers=headers)
@@ -228,9 +230,12 @@ def html_page(request: Request, path: Path, head: bytes) -> Response:
     data = path.read_bytes()
     if b'name="description"' in head:
         data = DESCRIPTION_TAG.sub(b"", data)  # the head brings its own
-    data, replaced = TITLE_TAG.subn(lambda _: head, data, count=1)
-    if not replaced:
-        data = data.replace(b"</head>", head + b"\n</head>", 1)
+    data = TITLE_TAG.sub(b"", data, count=1)
+    # The tags go to the top of <head>, right after the charset: pdf2htmlEX pages carry over
+    # 100 KB of inline CSS and JS there, and Bing misses a title that comes after it.
+    data, placed = CHARSET_TAG.subn(lambda m: m[0] + b"\n" + head, data, count=1)
+    if not placed:
+        data = data.replace(b"<head>", b"<head>\n" + head, 1)
     data = HTML_TAG.sub(b'<html lang="ru"', data, count=1)
     return Response(data, media_type="text/html; charset=utf-8", headers=headers)
 
