@@ -4,6 +4,8 @@ import gzip
 import hashlib
 import html
 import json
+import csv
+import io
 import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -49,6 +51,8 @@ RESEARCH_PDF = re.compile(rf"mediana-research_({'|'.join(MONTHS_EN)})(\d{{4}})\.
 DATA_CSV = re.compile(r"mediana-research_(0[1-9]|1[0-2])(\d{4})\.csv")
 EXPLORER_MARK = "<!--MX:EXPLORER-->"
 CSV_MARK = "<!--MX:CSV-->"
+RETURNS_MARK = "<!--MX:RETURNS-->"
+MONTH_COLUMN = re.compile(r"(0[1-9]|1[0-2])\.(\d{2})")  # 05.21 ... 09.26
 SHEET_URL = (
     "https://docs.google.com/spreadsheets/d/e/2PACX-1vR04aAelBkYuAAWPwcN1cY5gu_8yQ8EDbyBoEe1xPfObbaO0bMUUlx6DkuHLsNLUCX9azVcsImTVXxf/pubhtml"
 )
@@ -255,6 +259,70 @@ def latest_csv() -> Optional[Path]:
     return max(found)[1] if found else None
 
 
+def _number(cell: str) -> Optional[float]:
+    """CSV number in Russian notation: "1 122,40" -> 1122.4; empty or text -> None."""
+    try:
+        return float(cell.replace("\xa0", "").replace(" ", "").replace(",", "."))
+    except ValueError:
+        return None
+
+
+def _pct(value: float) -> str:
+    return f"{value:+.2f}".replace(".", ",").replace("-", "\u2212") + "%"
+
+
+def _cell(value: Optional[float], total: str = "") -> str:
+    """One table cell; total is the tooltip of the year's column."""
+    if value is None:
+        return '<td class="na">—</td>'
+    # Colour strength grows with the size of the move, full at ±15%.
+    alpha = min(abs(value) / 15, 1) * 0.55 + 0.08
+    cls = "up" if value >= 0 else "down"
+    extra = f' title="{total}"' if total else ""
+    if total:
+        cls += " total"
+    return f'<td class="{cls}" style="--a:{alpha:.2f}"{extra}>{_pct(value)}</td>'
+
+
+def returns_table(data: str) -> str:
+    """Average monthly return of all projects, by year and month, from a month's CSV.
+
+    Each month is the mean over the projects that have a figure for it (the same as the CSV's
+    "Среднее значение" row, without its rounding); a year is the months compounded.
+    """
+    rows = list(csv.reader(io.StringIO(data)))
+    if not rows:
+        return ""
+    columns = [(j, int(m[1]), 2000 + int(m[2])) for j, h in enumerate(rows[0]) if (m := MONTH_COLUMN.fullmatch(h.strip()))]
+    projects = [r for r in rows[1:] if r and r[0].strip()]  # the average row has no project name
+    table: dict[int, dict[int, float]] = {}
+    for j, month, year in columns:
+        values = [v for r in projects if j < len(r) and (v := _number(r[j])) is not None]
+        if values:
+            table.setdefault(year, {})[month] = sum(values) / len(values)
+    if not table:
+        return ""
+    last_year = max(table)
+    head = "".join(f"<th>{m[:3].capitalize()}</th>" for m in MONTHS_RU)
+    body = []
+    for year in sorted(table, reverse=True):
+        months = table[year]
+        total = 1.0
+        for r in months.values():
+            total *= 1 + r / 100
+        label = "С начала года" if year == last_year and max(months) < 12 else "За год"
+        cells = "".join(_cell(months.get(m)) for m in range(1, 13))
+        body.append(
+            f'<tr><th scope="row">{year}</th>{cells}'
+            f'{_cell((total - 1) * 100, label)}</tr>'
+        )
+    return (
+        '<div class="returns"><table>'
+        f'<thead><tr><th scope="col">Год</th>{head}<th scope="col" class="total">Итог</th></tr></thead>'
+        f'<tbody>{"".join(body)}</tbody></table></div>'
+    )
+
+
 @dataclass(frozen=True)
 class CachedPage:
     body: bytes
@@ -275,6 +343,7 @@ def _render(template: Path, csv: Optional[Path], signature: tuple) -> CachedPage
         m = DATA_CSV.fullmatch(csv.name)
         period = f"{MONTHS_RU[int(m[1]) - 1]} {m[2]}"
         data = csv.read_text(encoding="utf-8-sig").replace("</", "<\\/")  # keep it inside <script>
+        returns = returns_table(data)
         widget = (
             EXPLORER_FILE.read_text(encoding="utf-8")
             .replace("{{CSV_NAME}}", csv.name)
@@ -283,8 +352,14 @@ def _render(template: Path, csv: Optional[Path], signature: tuple) -> CachedPage
         )
     else:
         period = "последний месяц"
+        returns = ""
         widget = f'<p><a class="more" href="{SHEET_URL}">Открыть сводную таблицу в Google Таблицах →</a></p>'
-    body = page.replace("{{PERIOD}}", period).replace(EXPLORER_MARK, widget).encode()
+    body = (
+        page.replace("{{PERIOD}}", period)
+        .replace(RETURNS_MARK, returns)
+        .replace(EXPLORER_MARK, widget)
+        .encode()
+    )
     newest = max(mtime for _, mtime, _ in signature) / 1e9
     return CachedPage(
         body=body,
