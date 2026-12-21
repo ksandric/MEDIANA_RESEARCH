@@ -54,6 +54,15 @@ def main() -> None:
     if not months or months != list(range(months[0], months[0] + len(months))):
         fail("month columns MM.YY not found or not contiguous")
 
+    # A new month column whose header was left empty gets the next month's name.
+    while len(head) > months[-1] + 1 and not head[months[-1] + 1].strip():
+        mm, yy = map(int, MONTH_COL.fullmatch(head[months[-1]].strip()).groups())
+        mm, yy = (1, yy + 1) if mm == 12 else (mm + 1, yy)
+        head[months[-1] + 1] = f"{mm:02d}.{yy:02d}"
+        print(f"sync_sheet: untitled column after the last month named {head[months[-1] + 1]}")
+        months.append(months[-1] + 1)
+        text = None
+
     projects = [r for r in rows[2:] if r and r[0].strip() and any(c.strip() for c in r[months[0]:])]
     if len(projects) < MIN_PROJECTS:
         fail(f"only {len(projects)} project rows")
@@ -66,7 +75,7 @@ def main() -> None:
     if (year, month) < latest_saved():
         fail(f"sheet ends at {mm}.{year}, older than the newest saved CSV")
 
-    if last != months[-1]:
+    if last != months[-1] or text is None:
         out = io.StringIO()
         csv.writer(out, lineterminator="\r\n").writerows(r[: last + 1] for r in rows)
         text = out.getvalue()
