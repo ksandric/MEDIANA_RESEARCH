@@ -1,0 +1,223 @@
+<!-- Market charts in tabs. run_site.py inserts this into "/" at the MX:CHARTS marker and fills in the numbers:
+     the monthly series come from the newest CSV, the MEDIANA index from the newest research in drafts/.
+     Only the open tab is drawn. -->
+<style>
+.mc{--gain:#0f8b8d;--loss:#e0612f;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:22px;box-shadow:var(--shadow)}
+@media (prefers-color-scheme:dark){.mc{--gain:#3cbfb4;--loss:#f08a5d}}
+.mc-tabs{display:flex;flex-wrap:wrap;gap:4px;padding:4px;margin:0 0 20px;background:var(--chip);border-radius:14px}
+.mc-tabs button{flex:1 1 auto;border:0;background:transparent;color:var(--muted);font-family:inherit;font-size:14px;line-height:1.3;font-weight:700;padding:10px 14px;border-radius:11px;cursor:pointer}
+.mc-tabs button:hover{color:var(--ink)}
+.mc-tabs button[aria-selected=true]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.14)}
+.mc :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mc h3{margin:0;font-size:20px;line-height:1.25;font-weight:800}
+.mc-text{margin:4px 0 0;color:var(--muted);font-size:14px;max-width:70ch}
+.mc-fact{margin:10px 0 0;font-weight:700;font-size:15px}
+.mc-legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin:14px 0 0;color:var(--muted);font-size:13px;font-weight:600}
+.mc-legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:7px;vertical-align:-1px}
+.mc-legend i.line,.mc-legend i.dash{height:3px;vertical-align:4px}
+.mc-legend i.dash{width:18px;-webkit-mask:repeating-linear-gradient(90deg,#000 0 5px,transparent 5px 8px);mask:repeating-linear-gradient(90deg,#000 0 5px,transparent 5px 8px)}
+.mc-plot{position:relative;margin-top:14px}
+.mc-plot svg{display:block;width:100%;touch-action:pan-y;border-radius:6px}
+.mc-plot text{fill:var(--muted);font-size:12px;font-weight:600;font-family:inherit;font-variant-numeric:tabular-nums}
+.mc-plot text.val{fill:var(--ink);font-size:13px;font-weight:800}
+.mc-tip{position:absolute;top:0;left:0;z-index:2;pointer-events:none;opacity:0;padding:8px 11px;border-radius:10px;background:var(--ink);color:var(--surface);font-size:12px;line-height:1.5;white-space:nowrap}
+.mc-tip b{font-size:13px}
+.mc-tip i{display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:7px;vertical-align:3px}
+.mc details{margin-top:12px;color:var(--muted);font-size:14px}
+.mc summary{cursor:pointer;font-weight:700}
+.mc-table{max-height:320px;overflow:auto;margin-top:10px}
+.mc-table table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+.mc-table th,.mc-table td{padding:6px 10px;text-align:right;border-bottom:1px solid var(--line)}
+.mc-table th{position:sticky;top:0;background:var(--surface)}
+.mc-table th:first-child,.mc-table td:first-child{text-align:left}
+@media (max-width:560px){.mc{padding:16px}.mc-tabs{display:grid;grid-template-columns:1fr 1fr}.mc-tabs button{padding:10px 6px;font-size:13px}}
+</style>
+
+<section class="block" id="charts">
+  <h2>Рынок в графиках</h2>
+  <p class="sub">Данные на {{PERIOD}}</p>
+  <div class="mc" id="mc">
+    <div class="mc-tabs" role="tablist" aria-label="Графики рынка"></div>
+    <div role="tabpanel" id="mc-panel" aria-labelledby="mc-tab-0">
+      <h3></h3>
+      <p class="mc-text"></p>
+      <p class="mc-fact"></p>
+      <div class="mc-legend"></div>
+      <div class="mc-plot"><svg tabindex="0" role="img"></svg><div class="mc-tip"></div></div>
+      <details><summary>Показать данные</summary><div class="mc-table"></div></details>
+    </div>
+    <noscript>Для графиков нужен JavaScript. Все данные есть в CSV ниже на странице.</noscript>
+  </div>
+</section>
+
+<script type="application/json" id="mc-data"><!--MX:CHARTDATA--></script>
+<script>
+(() => {
+"use strict";
+const D = JSON.parse(document.getElementById("mc-data").textContent);
+const root = document.getElementById("mc"), $ = s => root.querySelector(s);
+const svg = $("svg"), tip = $(".mc-tip"), tabs = $(".mc-tabs"), more = $("details");
+const MON = ["янв","фев","мар","апр","май","июн","июл","авг","сен","окт","ноя","дек"];
+const num = (v, d = 0) => v.toLocaleString("ru-RU", {minimumFractionDigits: d, maximumFractionDigits: d}).replace("-", "−");
+const pct = (v, d = 1) => (v > 0 ? "+" : "") + num(v, d) + "%";
+const usd = v => num(v) + " $";
+const label = m => MON[+m.slice(0, 2) - 1] + " 20" + m.slice(3);
+const cap = s => s[0].toUpperCase() + s.slice(1);
+const M = D.months, L = M.length - 1;
+const years = ms => ms.map((m, i) => [i, m]).filter(([, m]) => m.startsWith("01")).map(([i, m]) => [i, "20" + m.slice(3)]);
+
+const line = (pts, x, y) => pts.map((v, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1)).join("");
+const stroke = (d, c) => `<path d="${d}" fill="none" stroke="var(${c})" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+const dot = (x, y, c) => `<circle cx="${x}" cy="${y}" r="5" fill="var(${c})" stroke="var(--surface)" stroke-width="2"/>`;
+// Value label above a point (below it when under is set), kept inside the plot
+const val = (x, y, t, W, under) => `<text class="val" x="${Math.min(x, W - 4)}" y="${y + (under ? 22 : -11)}" text-anchor="${x > W - 50 ? "end" : x < 80 ? "start" : "middle"}">${t}</text>`;
+
+// Each chart: n points on the x axis, the y range, how to paint, and what the tooltip and the table say.
+// row(i) = [[colour, name, value], ...]
+const charts = [];
+if (D.index.length > 1) {
+  const S = D.index.map(p => p[1]), ms = D.index.map(p => p[0]), e = S.length - 1, top = S.indexOf(Math.max(...S));
+  charts.push({
+    tab: "Индекс MEDIANA", title: "Индекс MEDIANA",
+    text: "Что стало с 1000 $, вложенными поровну во все проекты выборки 1 апреля 2022 года. Закрывшийся проект теряет свою долю. На графике — значения из выпусков исследования, с " + label(ms[0]) + ".",
+    fact: `${cap(label(ms[e]))}: ${usd(S[e])}, ${pct((S[e] / S[e - 1] - 1) * 100)} за месяц. Максимум — ${usd(S[top])}, ${label(ms[top])}.`,
+    legend: [["--accent", "Индекс MEDIANA", 1], ["--muted", "Вложено 1000 $", 2]],
+    n: S.length, lo: 0, hi: Math.max(1000, ...S), fmt: usd, ticks: years(ms), name: i => label(ms[i]),
+    row: i => [["--accent", "Индекс", num(S[i], 2) + " $"]], dots: i => [[S[i], "--accent"]],
+    paint: (x, y, W, x0) =>
+      `<path d="${line(S, x, y)}L${x(e)} ${y(0)}L${x(0)} ${y(0)}Z" fill="var(--accent)" opacity=".1"/>` +
+      `<line x1="${x0}" x2="${W}" y1="${y(1000)}" y2="${y(1000)}" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="6 4"/>` +
+      stroke(line(S, x, y), "--accent") + dot(x(top), y(S[top]), "--accent") + val(x(top), y(S[top]), usd(S[top]), W) +
+      dot(x(e), y(S[e]), "--accent") + val(x(e), y(S[e]), usd(S[e]), W, S[e] < S[e - 1])
+  });
+}
+{
+  const {q1, med, q3, n, pos} = D, share = i => Math.round(pos[i] / n[i] * 100) + "%";
+  charts.push({
+    tab: "Разброс результатов", title: "Как по-разному зарабатывают проекты",
+    text: "Линия — медиана: половина проектов сработала лучше, половина хуже. Полоса — средняя половина проектов, без четверти лучших и четверти худших.",
+    fact: `${cap(label(M[L]))}: медиана ${pct(med[L])}, средняя половина — от ${pct(q1[L])} до ${pct(q3[L])}, в плюсе ${share(L)} проектов.`,
+    legend: [["--accent", "Медиана за месяц", 1], ["--accent", "Средняя половина проектов", 0, .25]],
+    n: M.length, lo: Math.min(...q1), hi: Math.max(...q3), fmt: v => pct(v, 0), ticks: years(M), name: i => label(M[i]),
+    row: i => [["--accent", "Медиана", pct(med[i])], ["", "Средняя половина", `${pct(q1[i])} … ${pct(q3[i])}`], ["", "В плюсе", share(i)]],
+    dots: i => [[med[i], "--accent"]],
+    paint: (x, y, W) =>
+      `<path d="${line(q3, x, y)}${q1.map((v, i) => `L${x(i).toFixed(1)} ${y(v).toFixed(1)}`).reverse().join("")}Z" fill="var(--accent)" opacity=".2"/>` +
+      stroke(line(med, x, y), "--accent") + dot(x(L), y(med[L]), "--accent")
+  });
+}
+{
+  const {born, died, n} = D, y0 = M[L].slice(3), sum = a => a.reduce((s, v, i) => s + (M[i].endsWith("." + y0) ? v : 0), 0);
+  charts.push({
+    tab: "Новые и закрытые", title: "Новые и закрытые проекты",
+    text: "Вверх — проекты, чья история началась в этом месяце, вниз — прекратившие работу. Стартовая выборка мая 2021 года в новые не входит.",
+    fact: `С начала 20${y0} года: новых — ${sum(born)}, закрылись — ${sum(died)}. Сейчас работают ${n[L]}.`,
+    legend: [["--gain", "Новые"], ["--loss", "Закрылись"]],
+    n: M.length, band: true, lo: -Math.max(...died), hi: Math.max(...born), fmt: v => num(Math.abs(v)), ticks: years(M), name: i => label(M[i]),
+    row: i => [["--gain", "Новые", num(born[i])], ["--loss", "Закрылись", num(died[i])], ["", "Работали", num(n[i])]], dots: () => [],
+    paint: (x, y) => {
+      const step = x(1) - x(0), w = Math.min(24, Math.max(1.5, step - 2));
+      const bar = (i, v, c) => { if (!v) return ""; const a = y(0), b = y(v), r = Math.min(4, w / 2, Math.abs(a - b)), s = b < a ? 1 : -1, l = x(i) - w / 2;
+        return `<path d="M${l} ${a}V${b + s * r}Q${l} ${b} ${l + r} ${b}H${l + w - r}Q${l + w} ${b} ${l + w} ${b + s * r}V${a}Z" fill="var(${c})"/>`; };
+      return M.map((_, i) => bar(i, born[i], "--gain") + bar(i, -died[i], "--loss")).join("");
+    }
+  });
+}
+{
+  const S = D.survival, e = S.length - 1, at = [12, 24, 36, 48, 60].filter(i => i <= e), rate = i => num(S[i]) + "%";
+  charts.push({
+    tab: "Сколько живут", title: "Сколько проектов доживает до года, двух, трёх",
+    text: "Доля проектов, которые всё ещё работают спустя столько месяцев наблюдения. Проекты, работающие сейчас, учтены за тот срок, который уже прошли (оценка Каплана — Мейера).",
+    fact: [[12, "Год проработали"], [24, "два года"], [36, "три года"]].filter(a => a[0] <= e).map(([i, t]) => `${t} — ${rate(i)}`).join(", ") + ".",
+    legend: [["--accent", "Доля работающих проектов", 1]],
+    n: S.length, lo: 0, hi: 100, fmt: v => num(v) + "%", ticks: [0, ...at].map(i => [i, i ? i + " мес." : "0", i % 24 > 0]), name: i => i ? `Спустя ${i} мес.` : "Старт",
+    row: i => [["--accent", "Работают", num(S[i], 1) + "%"]], dots: i => [[S[i], "--accent"]],
+    paint: (x, y, W) => {
+      const d = S.map((v, i) => i ? `H${x(i).toFixed(1)}V${y(v).toFixed(1)}` : `M${x(0)} ${y(v)}`).join("");
+      return `<path d="${d}V${y(0)}H${x(0)}Z" fill="var(--accent)" opacity=".1"/>` + stroke(d, "--accent") +
+        at.filter(i => W >= 545 || i < 48).map(i => dot(x(i), y(S[i]), "--accent") + `<text class="val" x="${x(i) + 8}" y="${y(S[i]) - 10}" text-anchor="${x(i) > W - 45 ? "end" : "start"}">${rate(i)}</text>`).join("");
+    }
+  });
+}
+
+const nice = (lo, hi) => {
+  const raw = (hi - lo) / 5, p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map(k => k * p).find(k => k >= raw && k >= 1) || 1;
+  const t = []; for (let v = Math.floor(lo / step) * step; v < hi + step; v += step) t.push(v); return t;
+};
+
+let cur = 0, geo = null, point = -1;
+
+function draw() {
+  const c = charts[cur], W = svg.clientWidth, H = W < 560 ? 270 : 340;
+  if (!W) return;
+  const t = nice(c.lo, c.hi), lo = t[0], hi = t[t.length - 1], l = 52, r = 14, top = 22, bot = 28;
+  const pad = c.band ? (W - l - r) / c.n / 2 : 0;
+  const x = i => l + pad + i / (c.n - 1) * (W - l - r - 2 * pad), y = v => top + (hi - v) / (hi - lo) * (H - top - bot);
+  let s = t.map(v => `<line x1="${l}" x2="${W - r}" y1="${y(v)}" y2="${y(v)}" stroke="var(${v === 0 ? "--muted" : "--line"})"/><text x="${l - 8}" y="${y(v) + 4}" text-anchor="end">${c.fmt(v)}</text>`).join("");
+  // a tick marked as optional is left out on a narrow screen
+  s += c.ticks.filter(k => W >= 560 || !k[2]).map(([i, name]) => `<text x="${x(i)}" y="${H - 8}" text-anchor="${i ? "middle" : "start"}">${name}</text>`).join("");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.style.height = H + "px";
+  svg.innerHTML = s + c.paint(x, y, W - r, l) + `<g class="hover"></g>`;
+  geo = {x, y, W, H, top, bot}; hide();
+}
+
+function show(i) {
+  const c = charts[cur], {x, y, W, H, top, bot} = geo;
+  point = i = Math.max(0, Math.min(c.n - 1, i));
+  svg.querySelector(".hover").innerHTML = `<line x1="${x(i)}" x2="${x(i)}" y1="${top}" y2="${H - bot}" stroke="var(--ink)" opacity=".45"/>` + c.dots(i).map(([v, k]) => dot(x(i), y(v), k)).join("");
+  tip.replaceChildren(c.name(i));
+  for (const [k, name, v] of c.row(i)) {
+    const div = document.createElement("div"), key = document.createElement("i"), b = document.createElement("b");
+    key.style.background = k ? `var(${k})` : "transparent"; b.textContent = v;
+    div.append(key, b, " " + name); tip.append(div);
+  }
+  const w = tip.offsetWidth;
+  tip.style.transform = `translate(${Math.max(0, x(i) + 14 + w > W ? x(i) - w - 14 : x(i) + 14)}px,${top}px)`;
+  tip.style.opacity = 1;
+}
+function hide() { point = -1; tip.style.opacity = 0; const g = svg.querySelector(".hover"); if (g) g.innerHTML = ""; }
+
+function table() {
+  const c = charts[cur], t = document.createElement("table"), add = (cells, tag) => { const tr = t.insertRow(); cells.forEach(v => { const el = document.createElement(tag); el.textContent = v; tr.append(el); }); };
+  add(["", ...c.row(0).map(r => r[1])], "th");
+  for (let i = c.n - 1; i >= 0; i--) add([c.name(i), ...c.row(i).map(r => r[2])], "td");
+  $(".mc-table").replaceChildren(t);
+}
+
+function open(i, focus) {
+  cur = i; const c = charts[i];
+  [...tabs.children].forEach((b, k) => { b.setAttribute("aria-selected", k === i); b.tabIndex = k === i ? 0 : -1; });
+  if (focus) tabs.children[i].focus();
+  $("#mc-panel").setAttribute("aria-labelledby", "mc-tab-" + i);
+  $("h3").textContent = c.title; $(".mc-text").textContent = c.text; $(".mc-fact").textContent = c.fact;
+  svg.setAttribute("aria-label", c.title + ". " + c.fact);
+  const lg = $(".mc-legend"); lg.hidden = c.legend.length < 2; lg.style.display = lg.hidden ? "none" : "";
+  lg.innerHTML = c.legend.map(([k, name, ln, o]) => `<span><i class="${["", "line", "dash"][ln || 0]}" style="background-color:var(${k});opacity:${o || 1}"></i>${name}</span>`).join("");
+  draw(); if (more.open) table();
+}
+
+charts.forEach((c, i) => {
+  const b = document.createElement("button");
+  b.type = "button"; b.id = "mc-tab-" + i; b.textContent = c.tab;
+  b.setAttribute("role", "tab"); b.setAttribute("aria-controls", "mc-panel");
+  b.addEventListener("click", () => open(i)); tabs.append(b);
+});
+tabs.addEventListener("keydown", e => {
+  const k = {ArrowRight: 1, ArrowLeft: -1}[e.key];
+  if (k) { e.preventDefault(); open((cur + k + charts.length) % charts.length, true); }
+});
+const pick = e => { const c = charts[cur], a = geo.x(0), b = geo.x(c.n - 1); show(Math.round((e.clientX - svg.getBoundingClientRect().left - a) / (b - a) * (c.n - 1))); };
+svg.addEventListener("pointermove", pick);
+svg.addEventListener("pointerdown", pick);
+svg.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") hide(); });
+svg.addEventListener("blur", hide);
+svg.addEventListener("keydown", e => {
+  const k = {ArrowRight: 1, ArrowLeft: -1}[e.key];
+  if (k) { e.preventDefault(); show(point < 0 ? charts[cur].n - 1 : point + k); }
+});
+more.addEventListener("toggle", () => { if (more.open) table(); });
+let width = 0;
+new ResizeObserver(() => { if (svg.clientWidth !== width) { width = svg.clientWidth; draw(); } }).observe(svg);
+open(0);
+})();
+</script>

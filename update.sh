@@ -1,48 +1,87 @@
 #!/usr/bin/env bash
+# Pulls new commits and restarts the site; run every minute by mediana-update.timer.
+#
+# A commit counts as deployed only once the site answers on it (its hash is kept in $STATE_FILE).
+# Anything that fails before that leaves a failed mediana-update.service and is retried next minute.
 set -e
 
-APP_DIR="/opt/mediana"
-cd "$APP_DIR"
+APP_DIR="${APP_DIR:-/opt/mediana}"
+SITE_CHECK_URL="http://127.0.0.1:8080/"
+STATE_FILE=".git/mediana-deployed"  # inside .git, so the hard reset leaves it alone
 
-# Allow git operations in this directory
-git config --global --add safe.directory "$APP_DIR" 2>/dev/null || true
+log() {
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"
+}
 
-BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo 'main')"
-if [ "$BRANCH" = "HEAD" ] || [ -z "$BRANCH" ]; then
-    BRANCH="main"
-fi
+# The site gets up to 20 seconds to start answering
+site_answers() {
+    for _ in $(seq 20); do
+        if curl -fsS -o /dev/null --max-time 5 "$SITE_CHECK_URL" 2>/dev/null; then
+            return 0
+        fi
+        sleep 1
+    done
+    return 1
+}
 
-# Fetch latest commits from GitHub
-git fetch origin "$BRANCH" --quiet
+# In a function, so bash reads the whole script before the reset replaces it
+main() {
+    cd "$APP_DIR"
 
-LOCAL="$(git rev-parse HEAD)"
-REMOTE="$(git rev-parse "origin/$BRANCH")"
+    # Allow git operations in this directory
+    git config --global --add safe.directory "$APP_DIR" 2>/dev/null || true
 
-if [ "$LOCAL" != "$REMOTE" ]; then
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] New commit found on $BRANCH ($LOCAL -> $REMOTE). Updating..."
+    BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo 'main')"
+    if [ "$BRANCH" = "HEAD" ] || [ -z "$BRANCH" ]; then
+        BRANCH="main"
+    fi
+
+    # Fetch latest commits from GitHub
+    git fetch origin "$BRANCH" --quiet
+
+    LOCAL="$(git rev-parse HEAD)"
+    REMOTE="$(git rev-parse "origin/$BRANCH")"
+
+    # First run with a state file: a site that answers is running the current commit
+    if [ ! -s "$STATE_FILE" ] && site_answers; then
+        echo "$LOCAL" > "$STATE_FILE"
+    fi
+    DEPLOYED="$(cat "$STATE_FILE" 2>/dev/null || true)"
+
+    if [ "$LOCAL" = "$REMOTE" ] && [ "$DEPLOYED" = "$REMOTE" ]; then
+        return 0
+    fi
+    log "Deploying $BRANCH (${DEPLOYED:-unknown} -> $REMOTE)..."
+
+    # Packages first, while the old code is still in place: if pip fails, nothing has changed yet
+    if ! git diff --quiet "$LOCAL" "$REMOTE" -- requirements.txt; then
+        log "requirements.txt changed. Installing dependencies..."
+        REQUIREMENTS="$(mktemp)"
+        trap 'rm -f "$REQUIREMENTS"' EXIT
+        git show "$REMOTE:requirements.txt" > "$REQUIREMENTS"
+        if ! python3 -m pip install -r "$REQUIREMENTS" --quiet; then
+            log "pip failed: the site stays on the old version, next try in a minute."
+            return 1
+        fi
+    fi
 
     # Hard reset ensures clean sync even if local files were touched
-    git reset --hard "origin/$BRANCH"
+    git reset --hard "$REMOTE"
 
-    # Install/update packages if requirements.txt changed
-    if git diff --name-only "$LOCAL" "$REMOTE" | grep -q "^requirements.txt$"; then
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] requirements.txt changed. Installing dependencies..."
-        python3 -m pip install -r requirements.txt --quiet
+    log "Restarting mediana.service..."
+    systemctl restart mediana
+    if ! site_answers; then
+        log "The site does not answer after the restart, next try in a minute."
+        return 1
     fi
-
-    # Restart site service
-    if systemctl is-active --quiet mediana; then
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] Restarting mediana.service..."
-        systemctl restart mediana
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] Restart complete."
-    else
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] Starting mediana.service..."
-        systemctl start mediana || true
-    fi
+    echo "$REMOTE" > "$STATE_FILE"
+    log "Restart complete, the site answers."
 
     # Tell Bing (IndexNow) about new or changed pages; a failure must not break the update
-    if git diff --name-only "$LOCAL" "$REMOTE" | grep -Eq "^(static/|drafts/)"; then
-        sleep 5
-        python3 indexnow.py || echo "[$(date '+%Y-%m-%d %H:%M:%S')] IndexNow ping failed."
+    if git diff --name-only "${DEPLOYED:-$LOCAL}" "$REMOTE" | grep -Eq "^(static/|drafts/)"; then
+        python3 indexnow.py || log "IndexNow ping failed."
     fi
-fi
+}
+
+main
+exit

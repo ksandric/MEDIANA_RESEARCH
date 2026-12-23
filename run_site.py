@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from email.utils import formatdate
 from functools import lru_cache
 from pathlib import Path
+from statistics import quantiles
 from typing import Optional
 from urllib.parse import quote
 
@@ -30,6 +31,7 @@ HTML_DIR = STATIC_DIR / "html"
 INDEX_FILE = HTML_DIR / "page.html"
 DRAFTS_DIR = BASE_DIR / "drafts"
 EXPLORER_FILE = HTML_DIR / "explorer.html"  # project explorer widget, filled from the newest CSV
+CHARTS_FILE = HTML_DIR / "charts.html"  # market charts in tabs on "/", filled from the newest CSV and research
 PROJECTS_FILE = HTML_DIR / "projects.html"  # standalone page for the widget: /projects
 
 SITE_URL = "https://mediana-research.com"
@@ -52,11 +54,25 @@ DATA_CSV = re.compile(r"mediana-research_(0[1-9]|1[0-2])(\d{4})\.csv")
 EXPLORER_MARK = "<!--MX:EXPLORER-->"
 CSV_MARK = "<!--MX:CSV-->"
 RETURNS_MARK = "<!--MX:RETURNS-->"
+CHARTS_MARK = "<!--MX:CHARTS-->"
+CHART_DATA_MARK = "<!--MX:CHARTDATA-->"
+INDEX_SERIES = re.compile(r'"idx": (\[\[.*?\]\])')  # published MEDIANA index inside a research page
 MONTH_COLUMN = re.compile(r"(0[1-9]|1[0-2])\.(\d{2})")  # 05.21 ... 09.26
 SHEET_URL = (
     "https://docs.google.com/spreadsheets/d/e/2PACX-1vR04aAelBkYuAAWPwcN1cY5gu_8yQ8EDbyBoEe1xPfObbaO0bMUUlx6DkuHLsNLUCX9azVcsImTVXxf/pubhtml"
 )
 PR_LINK = re.compile(r'<a href="/pr/(\d{4})/(\d{2})/(\d{2})">(.*?)</a>(?:.*?/(pr_\d+\.pdf)")?')
+
+# Yandex.Metrika for the research and press-release pages, added while serving like the SEO tags.
+# "/" and "/projects" carry the same counter in their templates.
+METRIKA = b"""<script>
+(function(m,e,t,r,i,k,a){m[i]=m[i]||function(){(m[i].a=m[i].a||[]).push(arguments)};
+m[i].l=1*new Date();
+for (var j = 0; j < document.scripts.length; j++) {if (document.scripts[j].src === r) { return; }}
+k=e.createElement(t),a=e.getElementsByTagName(t)[0],k.async=1,k.src=r,a.parentNode.insertBefore(k,a)})
+(window, document, "script", "https://mc.yandex.ru/metrika/tag.js", "ym");
+ym(94917498, "init", {clickmap:true, trackLinks:true, accurateTrackBounce:true});
+</script>"""
 
 NOT_FOUND_PAGE = f"""<!DOCTYPE html>
 <html lang="ru">
@@ -194,16 +210,17 @@ def research_path(year: str, month: str) -> Optional[str]:
 
 def research_head(year: str, month: str) -> bytes:
     period = f"{MONTHS_RU[int(month) - 1]} {year}"
+    pdf = research_pdf(year, month)
     return seo_head(
         title=f"Алготрейдинг криптовалют: исследование рынка за {period} | {SITE_NAME}",
         headline=f"Рынок алгоритмического трейдинга криптовалют: исследование за {period}",
         description=(
             f"Исследование {SITE_NAME} «Рынок алгоритмического трейдинга криптовалют» за {period}: "
             "доходность, убыточность и выживаемость алготрейдинговых проектов, индекс MEDIANA. "
-            "Отчёт в PDF и данные в CSV."
+            + ("Отчёт в PDF и данные в CSV." if pdf else "Данные в CSV.")
         ),
         path=research_path(year, month) or f"/article/{year}/{month}",
-        pdf=research_pdf(year, month),
+        pdf=pdf,
     )
 
 
@@ -226,12 +243,14 @@ def html_page(request: Request, path: Path, head: bytes) -> Response:
         raise HTTPException(status_code=404)
     stat = path.stat()
     # "head-first" names the page layout: change it when the code below starts building pages differently.
-    etag = '"' + hashlib.md5(f"head-first-{stat.st_mtime_ns}-{stat.st_size}-".encode() + head).hexdigest() + '"'
+    etag = '"' + hashlib.md5(f"head-first-{stat.st_mtime_ns}-{stat.st_size}-".encode() + head + METRIKA).hexdigest() + '"'
     headers = {"ETag": etag, "Last-Modified": formatdate(stat.st_mtime, usegmt=True)}
     if etag in request.headers.get("if-none-match", ""):
         return Response(status_code=304, headers=headers)
 
     data = path.read_bytes()
+    if b"mc.yandex.ru/metrika" not in data:  # May 2023 has the counter in its file
+        head += b"\n" + METRIKA
     if b'name="description"' in head:
         data = DESCRIPTION_TAG.sub(b"", data)  # the head brings its own
     data = TITLE_TAG.sub(b"", data, count=1)
@@ -323,6 +342,63 @@ def returns_table(data: str) -> str:
     )
 
 
+def latest_draft() -> Optional[Path]:
+    """Newest research page in drafts/."""
+    found = [
+        ((int(m[2]), int(m[1])), f)
+        for f in DRAFTS_DIR.glob("mediana-research_*.html")
+        if (m := re.fullmatch(r"mediana-research_(0[1-9]|1[0-2])(\d{4})", f.stem))
+    ]
+    return max(found)[1] if found else None
+
+
+def chart_data(data: str, research: str) -> dict:
+    """Numbers for charts.html: monthly series from a month's CSV, the index from a research page."""
+    rows = list(csv.reader(io.StringIO(data)))
+    columns = [(j, h.strip()) for j, h in enumerate(rows[0]) if MONTH_COLUMN.fullmatch(h.strip())]
+    projects = []
+    for r in rows[1:]:
+        returns = [_number(r[j]) if j < len(r) else None for j, _ in columns]
+        if r and r[0].strip() and any(v is not None for v in returns):
+            projects.append(returns)
+    size = len(columns)
+    n, pos, q1, med, q3 = [], [], [], [], []
+    for i in range(size):
+        values = [p[i] for p in projects if p[i] is not None]
+        n.append(len(values))
+        pos.append(sum(v > 0 for v in values))
+        low, middle, high = quantiles(values, n=4, method="inclusive") if len(values) > 1 else (values or [0]) * 3
+        q1.append(round(low, 2))
+        med.append(round(middle, 2))
+        q3.append(round(high, 2))
+
+    born, died = [0] * size, [0] * size
+    lives = []  # (months observed, closed)
+    for p in projects:
+        known = [i for i, v in enumerate(p) if v is not None]
+        first, last = known[0], known[-1]
+        if first:  # the first month is the starting sample, not an inflow
+            born[first] += 1
+        if last < size - 1:
+            died[last + 1] += 1
+        lives.append((last - first + 1, last < size - 1))
+
+    # Kaplan-Meier: share of projects still working after t months; ends where fewer than 10 are left to watch.
+    survival, share = [100.0], 1.0
+    for t in range(1, size):
+        watched = sum(months >= t for months, _ in lives)
+        if watched < 10:
+            break
+        share *= 1 - sum(closed and months == t for months, closed in lives) / watched
+        survival.append(round(share * 100, 1))
+
+    index = INDEX_SERIES.search(research)
+    return {
+        "months": [h for _, h in columns], "n": n, "pos": pos, "q1": q1, "med": med, "q3": q3,
+        "born": born, "died": died, "survival": survival, "index": json.loads(index[1]) if index else [],
+    }
+
+
 @dataclass(frozen=True)
 class CachedPage:
     body: bytes
@@ -337,13 +413,21 @@ def _signature(*paths: Optional[Path]) -> tuple:
 
 
 @lru_cache(maxsize=8)
-def _render(template: Path, csv: Optional[Path], signature: tuple) -> CachedPage:
+def _render(template: Path, csv: Optional[Path], draft: Optional[Path], signature: tuple) -> CachedPage:
     page = template.read_text(encoding="utf-8")
     if csv:
         m = DATA_CSV.fullmatch(csv.name)
         period = f"{MONTHS_RU[int(m[1]) - 1]} {m[2]}"
         data = csv.read_text(encoding="utf-8-sig").replace("</", "<\\/")  # keep it inside <script>
         returns = returns_table(data)
+        charts = ""
+        if CHARTS_MARK in page:
+            numbers = chart_data(data, draft.read_text(encoding="utf-8") if draft else "")
+            charts = (
+                CHARTS_FILE.read_text(encoding="utf-8")
+                .replace("{{PERIOD}}", period)
+                .replace(CHART_DATA_MARK, json.dumps(numbers, separators=(",", ":")))
+            )
         widget = (
             EXPLORER_FILE.read_text(encoding="utf-8")
             .replace("{{CSV_NAME}}", csv.name)
@@ -352,11 +436,12 @@ def _render(template: Path, csv: Optional[Path], signature: tuple) -> CachedPage
         )
     else:
         period = "последний месяц"
-        returns = ""
+        returns = charts = ""
         widget = f'<p><a class="more" href="{SHEET_URL}">Открыть сводную таблицу в Google Таблицах →</a></p>'
     body = (
         page.replace("{{PERIOD}}", period)
         .replace(RETURNS_MARK, returns)
+        .replace(CHARTS_MARK, charts)
         .replace(EXPLORER_MARK, widget)
         .encode()
     )
@@ -372,8 +457,8 @@ def _render(template: Path, csv: Optional[Path], signature: tuple) -> CachedPage
 def rendered_page(template: Path) -> CachedPage:
     """Template with the explorer and the newest CSV inside, built once and kept in memory
     (plain and gzipped) until the template, the widget or the CSV changes."""
-    csv = latest_csv()
-    return _render(template, csv, _signature(template, EXPLORER_FILE, csv))
+    csv, draft = latest_csv(), latest_draft()
+    return _render(template, csv, draft, _signature(template, EXPLORER_FILE, CHARTS_FILE, csv, draft))
 
 
 def cached_html(request: Request, template: Path) -> Response:
