@@ -1,2 +1,6 @@
-fastapi>=0.115
-uvicorn[standard]>=0.32
+# Exactly what the server runs (Python 3.9). A change here is installed there by update.sh,
+# into the system Python that other services on the server share.
+fastapi==0.117.1
+starlette==0.48.0
+pydantic==2.11.9
+uvicorn==0.36.0

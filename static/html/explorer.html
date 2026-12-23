@@ -167,6 +167,7 @@ const $ = s => document.querySelector(s);
 const css = n => getComputedStyle(ROOT).getPropertyValue(n).trim();
 const MON = ["янв","фев","мар","апр","май","июн","июл","авг","сен","окт","ноя","дек"];
 const MON_FULL = ["январь","февраль","март","апрель","май","июнь","июль","август","сентябрь","октябрь","ноябрь","декабрь"];
+const MON_OF = ["января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"];
 const MON_IN = ["январе","феврале","марте","апреле","мае","июне","июле","августе","сентябре","октябре","ноябре","декабре"];
 const fmt = (v, d=1, sign=true) => v == null ? "—" : (sign && v > 0 ? "+" : "") + v.toLocaleString("ru-RU",{minimumFractionDigits:d,maximumFractionDigits:d}).replace("-", "−") + "%";
 const cls = v => v == null ? "" : v > 0 ? "pos" : v < 0 ? "neg" : "";
@@ -231,7 +232,7 @@ function init(D){
   const L=N-1, last=agg[L], lm=months[L].m;
   const active=P.filter(p=>p.active);
   const lead=$("#mx-lead");
-  if(lead) lead.textContent=`${P.length} проектов, ${N} месяцев наблюдений: с ${mLong(0)} по ${mLong(L)}. Наведите на ячейку или точку, кликните, чтобы открыть карточку проекта.`;
+  if(lead) lead.textContent=`${P.length} проектов, ${N} месяцев наблюдений: с ${MON_OF[months[0].m]} ${months[0].y} по ${mLong(L)}. Наведите на ячейку или точку, кликните, чтобы открыть карточку проекта.`;
   $("#mx-kpis").innerHTML=[
     ["key",active.length,`проектов работают в ${MON_IN[lm]} ${months[L].y}`],
     ["",(last.n?Math.round(last.pos/last.n*100):0)+"%",`закрыли ${MON_FULL[lm]} в плюсе`],

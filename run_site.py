@@ -6,7 +6,9 @@ import html
 import json
 import csv
 import io
+import mimetypes
 import re
+import subprocess
 from bisect import bisect_right
 from collections import Counter
 from contextlib import asynccontextmanager
@@ -36,6 +38,8 @@ EXPLORER_FILE = HTML_DIR / "explorer.html"  # project explorer widget, filled fr
 CHARTS_FILE = HTML_DIR / "charts.html"  # market charts in tabs on "/", filled from the newest CSV and research
 BTC_FILE = STATIC_DIR / "btc-usd.csv"  # month-end bitcoin price, kept by sync_btc.py
 PROJECTS_FILE = HTML_DIR / "projects.html"  # standalone page for the widget: /projects
+
+mimetypes.add_type("image/avif", ".avif")  # unknown to Python 3.9, which served it as text
 
 SITE_URL = "https://mediana-research.com"
 INDEXNOW_KEY_FILE = BASE_DIR / "indexnow.key"  # IndexNow key: public by design, served at /<key>.txt
@@ -252,7 +256,11 @@ def html_page(request: Request, path: Path, head: bytes) -> Response:
     stat = path.stat()
     # "head-first" names the page layout: change it when the code below starts building pages differently.
     etag = '"' + hashlib.md5(f"head-first-{stat.st_mtime_ns}-{stat.st_size}-".encode() + head + METRIKA).hexdigest() + '"'
-    headers = {"ETag": etag, "Last-Modified": formatdate(stat.st_mtime, usegmt=True)}
+    headers = {
+        "ETag": etag,
+        "Last-Modified": formatdate(stat.st_mtime, usegmt=True),
+        "Cache-Control": "public, max-age=300",
+    }
     if etag in request.headers.get("if-none-match", ""):
         return Response(status_code=304, headers=headers)
 
@@ -683,11 +691,44 @@ def robots() -> PlainTextResponse:
     return PlainTextResponse(f"User-agent: *\nAllow: /\n\nSitemap: {SITE_URL}/sitemap.xml\n")
 
 
+@lru_cache(maxsize=1)
+def commit_times() -> dict[str, int]:
+    """Time of the last commit of every page and data file; empty outside a git repository.
+
+    File dates do not work for the sitemap: a fresh clone gives every file the same one.
+    Read once: a deploy restarts the site.
+    """
+    try:
+        log = subprocess.run(
+            ["git", "log", "--format=@%ct", "--name-only", "--", "static", "drafts"],
+            cwd=BASE_DIR, capture_output=True, text=True, encoding="utf-8", timeout=20, check=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    times: dict[str, int] = {}
+    commit = 0
+    for line in log.splitlines():  # newest commit first
+        if line.startswith("@"):
+            commit = int(line[1:])
+        elif line:
+            times.setdefault(line, commit)
+    return times
+
+
+def last_modified(*paths: Optional[Path]) -> str:
+    """Date of the latest change to any of the files, for the sitemap."""
+    times = commit_times()
+    newest = max(times.get(p.relative_to(BASE_DIR).as_posix()) or p.stat().st_mtime
+                 for p in paths if p and p.is_file())
+    return datetime.fromtimestamp(newest, timezone.utc).date().isoformat()
+
+
 @app.api_route("/sitemap.xml", methods=["GET", "HEAD"])
 def sitemap() -> Response:
-    pages = [((0, 0, 0), "/", INDEX_FILE)]
-    if csv := latest_csv():
-        pages.append(((0, 0, 0), "/projects", csv))
+    csv = latest_csv()
+    pages = [((0, 0, 0), "/", INDEX_FILE, CHARTS_FILE, EXPLORER_FILE, BTC_FILE, csv, latest_draft())]
+    if csv:
+        pages.append(((0, 0, 0), "/projects", PROJECTS_FILE, EXPLORER_FILE, csv))
     for f in DRAFTS_DIR.glob("mediana-research_*.html"):
         if m := re.fullmatch(r"mediana-research_(0[1-9]|1[0-2])(\d{4})", f.stem):
             pages.append(((int(m[2]), int(m[1]), 0), f"/{m[2]}/{m[1]}", f))
@@ -697,9 +738,8 @@ def sitemap() -> Response:
         elif m := re.fullmatch(r"pr(\d{2})(\d{2})(\d{4})", f.stem):
             pages.append(((int(m[3]), int(m[2]), int(m[1])), f"/pr/{m[3]}/{m[2]}/{m[1]}", f))
     urls = []
-    for _, path, f in sorted(pages, key=lambda p: (p[1] != "/", p[1].startswith("/pr/"), p[0])):
-        modified = datetime.fromtimestamp(f.stat().st_mtime, timezone.utc).date().isoformat()
-        urls.append(f"  <url><loc>{SITE_URL}{path}</loc><lastmod>{modified}</lastmod></url>")
+    for _, path, *files in sorted(pages, key=lambda p: (p[1] != "/", p[1].startswith("/pr/"), p[0])):
+        urls.append(f"  <url><loc>{SITE_URL}{path}</loc><lastmod>{last_modified(*files)}</lastmod></url>")
     xml = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'

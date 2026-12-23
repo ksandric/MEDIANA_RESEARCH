@@ -53,16 +53,24 @@ main() {
     fi
     log "Deploying $BRANCH (${DEPLOYED:-unknown} -> $REMOTE)..."
 
+    # The new version in a folder of its own, to try it out before it replaces the old one
+    NEW_COPY="$(mktemp -d)"
+    trap 'rm -rf "$NEW_COPY"' EXIT
+    git archive "$REMOTE" | tar -x -C "$NEW_COPY"
+
     # Packages first, while the old code is still in place: if pip fails, nothing has changed yet
     if ! git diff --quiet "$LOCAL" "$REMOTE" -- requirements.txt; then
         log "requirements.txt changed. Installing dependencies..."
-        REQUIREMENTS="$(mktemp)"
-        trap 'rm -f "$REQUIREMENTS"' EXIT
-        git show "$REMOTE:requirements.txt" > "$REQUIREMENTS"
-        if ! python3 -m pip install -r "$REQUIREMENTS" --quiet; then
+        if ! python3 -m pip install -r "$NEW_COPY/requirements.txt" --quiet; then
             log "pip failed: the site stays on the old version, next try in a minute."
             return 1
         fi
+    fi
+
+    # Open every page of the new version; the site keeps running the old one if any of them is broken
+    if [ -f "$NEW_COPY/check_site.py" ] && ! (cd "$NEW_COPY" && timeout 120 python3 check_site.py); then
+        log "The new version failed the check: the site stays on the old one, next try in a minute."
+        return 1
     fi
 
     # Hard reset ensures clean sync even if local files were touched
