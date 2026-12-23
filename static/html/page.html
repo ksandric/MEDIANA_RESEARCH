@@ -137,19 +137,6 @@ h2{margin:0 0 6px;font-size:clamp(26px,3.4vw,34px);line-height:1.15;font-weight:
 .press li>a:not(.dl){font-weight:600;text-decoration:none}
 .press li>a:not(.dl):hover{color:var(--accent);text-decoration:underline}
 
-/* average return by month and year */
-.returns{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow)}
-.returns table{width:100%;min-width:860px;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
-.returns th,.returns td{padding:10px 8px;text-align:right;white-space:nowrap;border-top:1px solid var(--line)}
-.returns thead th{border-top:0;color:var(--muted);font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
-.returns th[scope=row],.returns thead th:first-child{position:sticky;left:0;z-index:1;text-align:left;padding-left:18px;background:var(--surface)}
-.returns th[scope=row]{font-weight:800}
-.returns td.up{background:rgba(22,163,74,var(--a))}
-.returns td.down{background:rgba(220,38,38,var(--a))}
-.returns td.na{color:var(--muted);opacity:.5}
-.returns .total{font-weight:800;border-left:2px solid var(--line);padding-right:18px}
-.returns-note{margin:12px 0 0;color:var(--muted);font-size:14px}
-
 .head-row{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:28px}
 .head-row .sub{margin:0}
 .more{font-weight:700;color:var(--accent);text-decoration:none;white-space:nowrap}
@@ -242,14 +229,6 @@ footer{margin-top:80px;color:#fff;background:linear-gradient(160deg,#332b40,#1c1
 
   <!-- Сервер (run_site.py) подставляет сюда static/html/charts.html: графики из самого свежего CSV и последнего исследования. -->
   <!--MX:CHARTS-->
-
-  <section class="block" id="returns">
-    <h2>Средняя доходность по месяцам</h2>
-    <p class="sub">Среднее по всем проектам выборки, данные на {{PERIOD}}</p>
-    <!-- Сервер (run_site.py) строит таблицу из самого свежего CSV. -->
-    <!--MX:RETURNS-->
-    <p class="returns-note">Месяц — среднеарифметическая доходность проектов, по которым есть данные за этот месяц. Итог — месяцы года сложены по сложному проценту; за текущий год — с начала года.</p>
-  </section>
 
   <section class="block" id="research">
     <h2>Исследования</h2>

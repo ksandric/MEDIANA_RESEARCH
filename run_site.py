@@ -7,6 +7,7 @@ import json
 import csv
 import io
 import re
+from bisect import bisect_right
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -57,6 +58,7 @@ RETURNS_MARK = "<!--MX:RETURNS-->"
 CHARTS_MARK = "<!--MX:CHARTS-->"
 CHART_DATA_MARK = "<!--MX:CHARTDATA-->"
 INDEX_SERIES = re.compile(r'"idx": (\[\[.*?\]\])')  # published MEDIANA index inside a research page
+HEAT_EDGES = [-20, -10, -5, -2, 0, 2, 5, 10, 20]  # heatmap rows, % a month; the same rows are named in charts.html
 MONTH_COLUMN = re.compile(r"(0[1-9]|1[0-2])\.(\d{2})")  # 05.21 ... 09.26
 SHEET_URL = (
     "https://docs.google.com/spreadsheets/d/e/2PACX-1vR04aAelBkYuAAWPwcN1cY5gu_8yQ8EDbyBoEe1xPfObbaO0bMUUlx6DkuHLsNLUCX9azVcsImTVXxf/pubhtml"
@@ -356,17 +358,22 @@ def chart_data(data: str, research: str) -> dict:
     """Numbers for charts.html: monthly series from a month's CSV, the index from a research page."""
     rows = list(csv.reader(io.StringIO(data)))
     columns = [(j, h.strip()) for j, h in enumerate(rows[0]) if MONTH_COLUMN.fullmatch(h.strip())]
-    projects = []
+    projects, names = [], []
     for r in rows[1:]:
         returns = [_number(r[j]) if j < len(r) else None for j, _ in columns]
         if r and r[0].strip() and any(v is not None for v in returns):
             projects.append(returns)
+            names.append(r[0].strip())
     size = len(columns)
-    n, pos, q1, med, q3 = [], [], [], [], []
+    n, pos, q1, med, q3, heat = [], [], [], [], [], []
     for i in range(size):
         values = [p[i] for p in projects if p[i] is not None]
         n.append(len(values))
         pos.append(sum(v > 0 for v in values))
+        counts = [0] * (len(HEAT_EDGES) + 1)  # projects in each range, from the worst up
+        for v in values:
+            counts[bisect_right(HEAT_EDGES, v)] += 1
+        heat.append(counts)
         low, middle, high = quantiles(values, n=4, method="inclusive") if len(values) > 1 else (values or [0]) * 3
         q1.append(round(low, 2))
         med.append(round(middle, 2))
@@ -392,10 +399,21 @@ def chart_data(data: str, research: str) -> dict:
         share *= 1 - sum(closed and months == t for months, closed in lives) / watched
         survival.append(round(share * 100, 1))
 
+    # Equity of every project: $1000 put in before its first month, returns compounded; a wiped-out one stays at 0.
+    equity = []  # [name, index of the first month, [value before it, value after each month]]
+    for name, p in zip(names, projects):
+        known = [i for i, v in enumerate(p) if v is not None]
+        value, curve = 1000.0, [1000]
+        for v in p[known[0]:known[-1] + 1]:
+            value = max(0.0, value * (1 + (v or 0) / 100))
+            curve.append(round(value))
+        equity.append([name, known[0], curve])
+
     index = INDEX_SERIES.search(research)
     return {
         "months": [h for _, h in columns], "n": n, "pos": pos, "q1": q1, "med": med, "q3": q3,
-        "born": born, "died": died, "survival": survival, "index": json.loads(index[1]) if index else [],
+        "born": born, "died": died, "survival": survival, "equity": equity, "heat": heat,
+        "index": json.loads(index[1]) if index else [],
     }
 
 
@@ -419,13 +437,13 @@ def _render(template: Path, csv: Optional[Path], draft: Optional[Path], signatur
         m = DATA_CSV.fullmatch(csv.name)
         period = f"{MONTHS_RU[int(m[1]) - 1]} {m[2]}"
         data = csv.read_text(encoding="utf-8-sig").replace("</", "<\\/")  # keep it inside <script>
-        returns = returns_table(data)
         charts = ""
         if CHARTS_MARK in page:
             numbers = chart_data(data, draft.read_text(encoding="utf-8") if draft else "")
             charts = (
                 CHARTS_FILE.read_text(encoding="utf-8")
                 .replace("{{PERIOD}}", period)
+                .replace(RETURNS_MARK, returns_table(data))
                 .replace(CHART_DATA_MARK, json.dumps(numbers, separators=(",", ":")))
             )
         widget = (
@@ -436,11 +454,10 @@ def _render(template: Path, csv: Optional[Path], draft: Optional[Path], signatur
         )
     else:
         period = "последний месяц"
-        returns = charts = ""
+        charts = ""
         widget = f'<p><a class="more" href="{SHEET_URL}">Открыть сводную таблицу в Google Таблицах →</a></p>'
     body = (
         page.replace("{{PERIOD}}", period)
-        .replace(RETURNS_MARK, returns)
         .replace(CHARTS_MARK, charts)
         .replace(EXPLORER_MARK, widget)
         .encode()

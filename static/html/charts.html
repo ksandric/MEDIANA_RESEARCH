@@ -1,6 +1,6 @@
 <!-- Market charts in tabs. run_site.py inserts this into "/" at the MX:CHARTS marker and fills in the numbers:
      the monthly series come from the newest CSV, the MEDIANA index from the newest research in drafts/.
-     Only the open tab is drawn. -->
+     Only the open tab is drawn. The last tab is a ready table (MX:RETURNS), it opens by the #returns link too. -->
 <style>
 .mc{--gain:#0f8b8d;--loss:#e0612f;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:22px;box-shadow:var(--shadow)}
 @media (prefers-color-scheme:dark){.mc{--gain:#3cbfb4;--loss:#f08a5d}}
@@ -21,6 +21,7 @@
 .mc-plot text{fill:var(--muted);font-size:12px;font-weight:600;font-family:inherit;font-variant-numeric:tabular-nums}
 .mc-plot text.val{fill:var(--ink);font-size:13px;font-weight:800}
 .mc-tip{position:absolute;top:0;left:0;z-index:2;pointer-events:none;opacity:0;padding:8px 11px;border-radius:10px;background:var(--ink);color:var(--surface);font-size:12px;line-height:1.5;white-space:nowrap}
+.mc-tip.wrap{white-space:normal;width:max-content;max-width:230px}
 .mc-tip b{font-size:13px}
 .mc-tip i{display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:7px;vertical-align:3px}
 .mc details{margin-top:12px;color:var(--muted);font-size:14px}
@@ -30,7 +31,20 @@
 .mc-table th,.mc-table td{padding:6px 10px;text-align:right;border-bottom:1px solid var(--line)}
 .mc-table th{position:sticky;top:0;background:var(--surface)}
 .mc-table th:first-child,.mc-table td:first-child{text-align:left}
-@media (max-width:560px){.mc{padding:16px}.mc-tabs{display:grid;grid-template-columns:1fr 1fr}.mc-tabs button{padding:10px 6px;font-size:13px}}
+/* average return by month and year */
+.returns{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px;margin-top:14px}
+.returns table{width:100%;min-width:860px;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+.returns th,.returns td{padding:10px 8px;text-align:right;white-space:nowrap;border-top:1px solid var(--line)}
+.returns thead th{border-top:0;color:var(--muted);font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+.returns th[scope=row],.returns thead th:first-child{position:sticky;left:0;z-index:1;text-align:left;padding-left:18px;background:var(--surface)}
+.returns th[scope=row]{font-weight:800}
+.returns td.up{background:rgba(22,163,74,var(--a))}
+.returns td.down{background:rgba(220,38,38,var(--a))}
+.returns td.na{color:var(--muted);opacity:.5}
+.returns .total{font-weight:800;border-left:2px solid var(--line);padding-right:18px}
+.returns-note{margin:12px 0 0;color:var(--muted);font-size:14px}
+#returns{scroll-margin-top:125px}
+@media (max-width:560px){.mc{padding:16px}.mc-tabs{display:grid;grid-template-columns:1fr 1fr}.mc-tabs button{padding:10px 6px;font-size:13px}.mc-tabs button:last-child:nth-child(odd){grid-column:1/-1}#returns{scroll-margin-top:180px}}
 </style>
 
 <section class="block" id="charts">
@@ -45,6 +59,12 @@
       <div class="mc-legend"></div>
       <div class="mc-plot"><svg tabindex="0" role="img"></svg><div class="mc-tip"></div></div>
       <details><summary>Показать данные</summary><div class="mc-table"></div></details>
+    </div>
+    <div role="tabpanel" id="returns" aria-label="Доходность по месяцам">
+      <h3>Средняя доходность по месяцам</h3>
+      <p class="mc-text">Среднее по всем проектам выборки.</p>
+      <!--MX:RETURNS-->
+      <p class="returns-note">Месяц — среднеарифметическая доходность проектов, по которым есть данные за этот месяц. Итог — месяцы года сложены по сложному проценту; за текущий год — с начала года.</p>
     </div>
     <noscript>Для графиков нужен JavaScript. Все данные есть в CSV ниже на странице.</noscript>
   </div>
@@ -107,6 +127,28 @@ if (D.index.length > 1) {
   });
 }
 {
+  // Rows go from the worst return up; the edges are HEAT_EDGES in run_site.py
+  const {heat, n} = D, R = ["ниже −20%", "−20…−10%", "−10…−5%", "−5…−2%", "−2…0%", "0…+2%", "+2…+5%", "+5…+10%", "+10…+20%", "от +20%"];
+  const share = (i, k) => n[i] ? heat[i][k] / n[i] : 0, shade = s => (.04 + .96 * Math.min(1, s / .4)).toFixed(2);
+  const loss = heat[L].slice(0, 5).reduce((a, b) => a + b, 0), best = heat[L].indexOf(Math.max(...heat[L]));
+  const cell = (x, y, i, k) => { const w = x(1) - x(0), g = w > 6 ? 1 : .4; return `x="${(x(i) - w / 2).toFixed(2)}" y="${(y(k + 1) + .5).toFixed(2)}" width="${(w - g).toFixed(2)}" height="${(y(k) - y(k + 1) - 1).toFixed(2)}"`; };
+  let k = best;
+  charts.push({
+    tab: "Тепловая карта", title: "Сколько проектов и сколько заработали",
+    text: "Столбец — месяц, строка — доходность за месяц. Чем насыщеннее клетка, тем больше доля проектов с таким результатом. Линия отделяет убыток от прибыли; нулевой результат — в строке «0…+2%».",
+    fact: `${cap(label(M[L]))}: в минусе ${loss} из ${n[L]} проектов. Самый частый результат — ${R[best]}, проектов: ${heat[L][best]}.`,
+    legend: [0, .1, .2, .3, .4].map((s, i) => ["--accent", ["Доля проектов: 0%", "10%", "20%", "30%", "40% и больше"][i], 0, shade(s)]),
+    n: M.length, band: true, lo: 0, hi: R.length, rows: R, ticks: years(M), name: i => label(M[i]),
+    near: (i, py, y) => { k = Math.max(0, Math.min(R.length - 1, Math.floor((y(0) - py) / (y(0) - y(1))))); },
+    next: (i, d) => { k = Math.max(0, Math.min(R.length - 1, k + d)); },
+    row: i => [["--accent", "проектов", num(share(i, k) * 100) + "%"], ["", `доходность, ${heat[i][k]} из ${n[i]}`, R[k]]], dots: () => [],
+    over: (x, y, i) => `<rect ${cell(x, y, i, k)} fill="none" stroke="var(--ink)" stroke-width="2"/>`,
+    table: () => [["", ...R], ...M.map((m, i) => [label(m), ...R.map((_, j) => num(share(i, j) * 100) + "%")]).reverse()],
+    paint: (x, y, W, x0) => heat.map((c, i) => c.map((_, j) => `<rect ${cell(x, y, i, j)} fill="var(--accent)" fill-opacity="${shade(share(i, j))}"/>`).join("")).join("") +
+      `<line x1="${x0}" x2="${W}" y1="${y(5)}" y2="${y(5)}" stroke="var(--ink)" stroke-width="1.5"/>`
+  });
+}
+{
   const {born, died, n} = D, y0 = M[L].slice(3), sum = a => a.reduce((s, v, i) => s + (M[i].endsWith("." + y0) ? v : 0), 0);
   charts.push({
     tab: "Новые и закрытые", title: "Новые и закрытые проекты",
@@ -139,21 +181,52 @@ if (D.index.length > 1) {
     }
   });
 }
+{
+  // Every project from its own first month; x is the end of a month, 0 is the start of the first one
+  const P = D.equity.map(([name, from, v]) => ({name, from, v, to: from + v.length - 1, end: v[v.length - 1]})), FLOOR = 10;
+  const alive = p => p.to === M.length, colour = p => alive(p) ? "--accent" : "--muted", at = i => P.filter(p => p.from <= i && i <= p.to);
+  const count = f => P.filter(f).length, name = i => i ? label(M[i - 1]) : "Старт";
+  const path = (p, x, y) => p.v.map((v, k) => (k ? "L" : "M") + x(p.from + k).toFixed(1) + " " + y(v).toFixed(1)).join("");
+  let sel = P.filter(alive).sort((a, b) => b.end - a.end)[0] || P[0];
+  charts.push({
+    tab: "Все проекты", title: "Кривые эквити всех проектов",
+    text: "Каждая линия — один проект: что стало с 1000 $, вложенными в начале его первого месяца, если прибыль реинвестировать. Шкала логарифмическая: каждое деление — в 10 раз больше. Наведите на линию, чтобы увидеть проект.",
+    fact: `Всего проектов — ${P.length}. По последним данным каждого в плюсе ${count(p => p.end > 1000)}, выросли больше чем в 10 раз — ${count(p => p.end > 10000)}, потеряли больше половины — ${count(p => p.end < 500)}.`,
+    legend: [["--accent", "Работают сейчас", 1], ["--muted", "Закрылись", 1], ["--ink", "Вложено 1000 $", 2]],
+    n: M.length + 1, log: true, lo: FLOOR, hi: Math.max(...P.flatMap(p => p.v)) * 1.2, fmt: usd, ticks: years(M).map(([i, t]) => [i + 1, t]), name,
+    clamp: i => Math.max(sel.from, Math.min(sel.to, i)),
+    near: (i, py, y) => { sel = at(i).reduce((a, b) => Math.abs(y(b.v[i - b.from]) - py) < Math.abs(y(a.v[i - a.from]) - py) ? b : a); },
+    next: (i, k) => { const a = at(i).sort((p, q) => p.v[i - p.from] - q.v[i - q.from]); sel = a[Math.max(0, Math.min(a.length - 1, a.indexOf(sel) + k))]; },
+    row: i => [[colour(sel), sel.name, usd(sel.v[i - sel.from])], ["", alive(sel) ? "работает сейчас" : "закрылся, последний месяц — " + name(sel.to), ""]],
+    dots: i => [[sel.v[i - sel.from], colour(sel)]],
+    over: (x, y) => { const d = path(sel, x, y); return `<path d="${d}" fill="none" stroke="var(--surface)" stroke-width="7" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="var(${alive(sel) ? "--accent" : "--ink"})" stroke-width="3" stroke-linejoin="round"/>`; },
+    table: () => [["", "Первый месяц", "Последний месяц", "Из 1000 $ стало"], ...[...P].sort((a, b) => b.end - a.end).map(p => [p.name, name(p.from + 1), name(p.to), usd(p.end)])],
+    paint: (x, y, W, x0) => {
+      const group = (list, c, w, o) => `<g fill="none" stroke="var(${c})" stroke-width="${w}" stroke-opacity="${o}" stroke-linejoin="round">${list.map(p => `<path d="${path(p, x, y)}"/>`).join("")}</g>`;
+      return group(P.filter(p => !alive(p)), "--muted", 1, .4) + group(P.filter(alive), "--accent", 1.5, .8) +
+        `<line x1="${x0}" x2="${W}" y1="${y(1000)}" y2="${y(1000)}" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="6 4"/>`;
+    }
+  });
+}
 
 const nice = (lo, hi) => {
   const raw = (hi - lo) / 5, p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map(k => k * p).find(k => k >= raw && k >= 1) || 1;
   const t = []; for (let v = Math.floor(lo / step) * step; v < hi + step; v += step) t.push(v); return t;
 };
 
+const panel = $("#mc-panel"), returns = $("#returns");
 let cur = 0, geo = null, point = -1;
 
 function draw() {
-  const c = charts[cur], W = svg.clientWidth, H = W < 560 ? 270 : 340;
+  const c = charts[cur], W = svg.clientWidth, H = (W < 560 ? 270 : 340) + (c.log ? 100 : 0);
   if (!W) return;
-  const t = nice(c.lo, c.hi), lo = t[0], hi = t[t.length - 1], l = 52, r = 14, top = 22, bot = 28;
+  // a log scale has a line at every power of ten; what is below its bottom is drawn on the bottom line
+  const t = c.log ? [1, 2, 3, 4, 5, 6, 7].map(k => 10 ** k).filter(v => v >= c.lo && v <= c.hi) : nice(c.lo, c.hi);
+  const f = c.log ? v => Math.log10(Math.max(v, c.lo)) : v => v, lo = f(t[0]), hi = f(c.log ? c.hi : t[t.length - 1]), l = c.rows ? 82 : c.log ? 70 : 52, r = 14, top = 22, bot = 28;
   const pad = c.band ? (W - l - r) / c.n / 2 : 0;
-  const x = i => l + pad + i / (c.n - 1) * (W - l - r - 2 * pad), y = v => top + (hi - v) / (hi - lo) * (H - top - bot);
-  let s = t.map(v => `<line x1="${l}" x2="${W - r}" y1="${y(v)}" y2="${y(v)}" stroke="var(${v === 0 ? "--muted" : "--line"})"/><text x="${l - 8}" y="${y(v) + 4}" text-anchor="end">${c.fmt(v)}</text>`).join("");
+  const x = i => l + pad + i / (c.n - 1) * (W - l - r - 2 * pad), y = v => top + (hi - f(v)) / (hi - lo) * (H - top - bot);
+  // rows of a heatmap are named in the middle and have no grid
+  let s = c.rows ? c.rows.map((r, k) => `<text x="${l - 8}" y="${y(k + .5) + 4}" text-anchor="end">${r}</text>`).join("") : t.map(v => `<line x1="${l}" x2="${W - r}" y1="${y(v)}" y2="${y(v)}" stroke="var(${v === 0 ? "--muted" : "--line"})"/><text x="${l - 8}" y="${y(v) + 4}" text-anchor="end">${c.fmt(v)}</text>`).join("");
   // a tick marked as optional is left out on a narrow screen
   s += c.ticks.filter(k => W >= 560 || !k[2]).map(([i, name]) => `<text x="${x(i)}" y="${H - 8}" text-anchor="${i ? "middle" : "start"}">${name}</text>`).join("");
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.style.height = H + "px";
@@ -164,8 +237,9 @@ function draw() {
 function show(i) {
   const c = charts[cur], {x, y, W, H, top, bot} = geo;
   point = i = Math.max(0, Math.min(c.n - 1, i));
-  svg.querySelector(".hover").innerHTML = `<line x1="${x(i)}" x2="${x(i)}" y1="${top}" y2="${H - bot}" stroke="var(--ink)" opacity=".45"/>` + c.dots(i).map(([v, k]) => dot(x(i), y(v), k)).join("");
-  tip.replaceChildren(c.name(i));
+  if (c.clamp) point = i = c.clamp(i);
+  svg.querySelector(".hover").innerHTML = `<line x1="${x(i)}" x2="${x(i)}" y1="${top}" y2="${H - bot}" stroke="var(--ink)" opacity=".45"/>` + (c.over ? c.over(x, y, i) : "") + c.dots(i).map(([v, k]) => dot(x(i), y(v), k)).join("");
+  tip.classList.toggle("wrap", !!c.over); tip.replaceChildren(c.name(i));
   for (const [k, name, v] of c.row(i)) {
     const div = document.createElement("div"), key = document.createElement("i"), b = document.createElement("b");
     key.style.background = k ? `var(${k})` : "transparent"; b.textContent = v;
@@ -179,16 +253,21 @@ function hide() { point = -1; tip.style.opacity = 0; const g = svg.querySelector
 
 function table() {
   const c = charts[cur], t = document.createElement("table"), add = (cells, tag) => { const tr = t.insertRow(); cells.forEach(v => { const el = document.createElement(tag); el.textContent = v; tr.append(el); }); };
+  if (c.table) c.table().forEach((r, i) => add(r, i ? "td" : "th"));
+  else {
   add(["", ...c.row(0).map(r => r[1])], "th");
   for (let i = c.n - 1; i >= 0; i--) add([c.name(i), ...c.row(i).map(r => r[2])], "td");
+  }
   $(".mc-table").replaceChildren(t);
 }
 
 function open(i, focus) {
-  cur = i; const c = charts[i];
   [...tabs.children].forEach((b, k) => { b.setAttribute("aria-selected", k === i); b.tabIndex = k === i ? 0 : -1; });
   if (focus) tabs.children[i].focus();
-  $("#mc-panel").setAttribute("aria-labelledby", "mc-tab-" + i);
+  const c = charts[i];
+  panel.hidden = !c; returns.hidden = !!c;
+  if (!c) return;  // the last tab is the table
+  cur = i; panel.setAttribute("aria-labelledby", "mc-tab-" + i);
   $("h3").textContent = c.title; $(".mc-text").textContent = c.text; $(".mc-fact").textContent = c.fact;
   svg.setAttribute("aria-label", c.title + ". " + c.fact);
   const lg = $(".mc-legend"); lg.hidden = c.legend.length < 2; lg.style.display = lg.hidden ? "none" : "";
@@ -196,17 +275,22 @@ function open(i, focus) {
   draw(); if (more.open) table();
 }
 
-charts.forEach((c, i) => {
+[...charts.map(c => c.tab), "Доходность"].forEach((name, i) => {
   const b = document.createElement("button");
-  b.type = "button"; b.id = "mc-tab-" + i; b.textContent = c.tab;
-  b.setAttribute("role", "tab"); b.setAttribute("aria-controls", "mc-panel");
+  b.type = "button"; b.id = "mc-tab-" + i; b.textContent = name;
+  b.setAttribute("role", "tab"); b.setAttribute("aria-controls", charts[i] ? "mc-panel" : "returns");
   b.addEventListener("click", () => open(i)); tabs.append(b);
 });
 tabs.addEventListener("keydown", e => {
   const k = {ArrowRight: 1, ArrowLeft: -1}[e.key];
-  if (k) { e.preventDefault(); open((cur + k + charts.length) % charts.length, true); }
+  if (k) { e.preventDefault(); const all = [...tabs.children]; open((all.indexOf(e.target) + k + all.length) % all.length, true); }
 });
-const pick = e => { const c = charts[cur], a = geo.x(0), b = geo.x(c.n - 1); show(Math.round((e.clientX - svg.getBoundingClientRect().left - a) / (b - a) * (c.n - 1))); };
+const pick = e => {
+  const c = charts[cur], a = geo.x(0), b = geo.x(c.n - 1), box = svg.getBoundingClientRect();
+  const i = Math.max(0, Math.min(c.n - 1, Math.round((e.clientX - box.left - a) / (b - a) * (c.n - 1))));
+  if (c.near) c.near(i, e.clientY - box.top, geo.y);
+  show(i);
+};
 svg.addEventListener("pointermove", pick);
 svg.addEventListener("pointerdown", pick);
 svg.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") hide(); });
@@ -214,10 +298,14 @@ svg.addEventListener("blur", hide);
 svg.addEventListener("keydown", e => {
   const k = {ArrowRight: 1, ArrowLeft: -1}[e.key];
   if (k) { e.preventDefault(); show(point < 0 ? charts[cur].n - 1 : point + k); }
+  const v = {ArrowUp: 1, ArrowDown: -1}[e.key], c = charts[cur];  // to the project above or below
+  if (v && c.next && point >= 0) { e.preventDefault(); c.next(point, v); show(point); }
 });
 more.addEventListener("toggle", () => { if (more.open) table(); });
 let width = 0;
 new ResizeObserver(() => { if (svg.clientWidth !== width) { width = svg.clientWidth; draw(); } }).observe(svg);
-open(0);
+// Links to #returns open the table before the browser scrolls to it
+document.addEventListener("click", e => { if (e.target.closest('a[href="#returns"]')) open(charts.length); });
+open(location.hash === "#returns" ? charts.length : 0);
 })();
 </script>
