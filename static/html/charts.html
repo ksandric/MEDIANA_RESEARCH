@@ -1,11 +1,13 @@
 <!-- Market charts in tabs. run_site.py inserts this into "/" at the MX:CHARTS marker and fills in the numbers:
-     the monthly series come from the newest CSV, the MEDIANA index from the newest research in drafts/.
-     Only the open tab is drawn. The last tab is a ready table (MX:RETURNS), it opens by the #returns link too. -->
+     the monthly series come from the newest CSV, the MEDIANA index from the newest research in drafts/,
+     the bitcoin price from static/btc-usd.csv.
+     Only the open tab is drawn. The last two tabs are ready panels: the risk chart that explorer.html moves here
+     and the table (MX:RETURNS). Every tab has its own link: /#index, /#heatmap ... /#equity=slug,slug opens the comparison. -->
 <style>
-.mc{--gain:#0f8b8d;--loss:#e0612f;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:22px;box-shadow:var(--shadow)}
-@media (prefers-color-scheme:dark){.mc{--gain:#3cbfb4;--loss:#f08a5d}}
-.mc-tabs{display:flex;flex-wrap:wrap;gap:4px;padding:4px;margin:0 0 20px;background:var(--chip);border-radius:14px}
-.mc-tabs button{flex:1 1 auto;border:0;background:transparent;color:var(--muted);font-family:inherit;font-size:14px;line-height:1.3;font-weight:700;padding:10px 14px;border-radius:11px;cursor:pointer}
+.mc{--gain:#0f8b8d;--loss:#e0612f;--btc:#c47a00;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:22px;box-shadow:var(--shadow)}
+@media (prefers-color-scheme:dark){.mc{--gain:#3cbfb4;--loss:#f08a5d;--btc:#d28e05}}
+.mc-tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:4px;margin:0 0 20px;background:var(--chip);border-radius:14px}
+.mc-tabs button{border:0;background:transparent;color:var(--muted);font-family:inherit;font-size:14px;line-height:1.3;font-weight:700;padding:10px 14px;border-radius:11px;cursor:pointer}
 .mc-tabs button:hover{color:var(--ink)}
 .mc-tabs button[aria-selected=true]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.14)}
 .mc :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -44,7 +46,19 @@
 .returns .total{font-weight:800;border-left:2px solid var(--line);padding-right:18px}
 .returns-note{margin:12px 0 0;color:var(--muted);font-size:14px}
 #returns{scroll-margin-top:125px}
-@media (max-width:560px){.mc{padding:16px}.mc-tabs{display:grid;grid-template-columns:1fr 1fr}.mc-tabs button{padding:10px 6px;font-size:13px}.mc-tabs button:last-child:nth-child(odd){grid-column:1/-1}#returns{scroll-margin-top:180px}}
+#mc{scroll-margin-top:16px}
+#mc-risk-slot .mx-card{border:0;border-radius:0;padding:0;box-shadow:none;background:none}
+.mc-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px}
+.mc-tools[hidden]{display:none}
+.mc-tools input{font-family:inherit;font-size:14px;font-weight:600;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px;width:260px;max-width:100%}
+.mc-chips{display:contents}
+.mc-chips span{display:inline-flex;align-items:center;gap:8px;max-width:100%;background:var(--chip);border-radius:10px;padding:4px 4px 4px 12px;font-size:13px;font-weight:700}
+.mc-chips i{flex:none;width:12px;height:3px;border-radius:2px}
+.mc-chips a{text-decoration:none}.mc-chips a:hover{text-decoration:underline}
+.mc-chips b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.mc-chips button{flex:none;width:28px;height:28px;border:0;border-radius:8px;background:transparent;color:var(--muted);font-family:inherit;font-size:16px;font-weight:700;line-height:1;cursor:pointer}
+.mc-chips button:hover{color:var(--ink)}
+@media (max-width:560px){.mc{padding:16px}.mc-tabs{grid-template-columns:1fr 1fr}.mc-tabs button{padding:10px 6px;font-size:13px}.mc-tabs button:last-child:nth-child(odd){grid-column:1/-1}#returns{scroll-margin-top:180px}}
 </style>
 
 <section class="block" id="charts">
@@ -57,9 +71,15 @@
       <p class="mc-text"></p>
       <p class="mc-fact"></p>
       <div class="mc-legend"></div>
+      <div class="mc-tools" hidden>
+        <input type="search" list="mc-names" placeholder="Найти проект" aria-label="Найти проект и выделить его кривую">
+        <datalist id="mc-names"></datalist>
+        <div class="mc-chips"></div>
+      </div>
       <div class="mc-plot"><svg tabindex="0" role="img"></svg><div class="mc-tip"></div></div>
       <details><summary>Показать данные</summary><div class="mc-table"></div></details>
     </div>
+    <div role="tabpanel" id="mc-risk" aria-label="Доходность и риск"><div class="mx" id="mc-risk-slot"></div></div>
     <div role="tabpanel" id="returns" aria-label="Доходность по месяцам">
       <h3>Средняя доходность по месяцам</h3>
       <p class="mc-text">Среднее по всем проектам выборки.</p>
@@ -97,16 +117,20 @@ const val = (x, y, t, W, under) => `<text class="val" x="${Math.min(x, W - 4)}" 
 const charts = [];
 if (D.index.length > 1) {
   const S = D.index.map(p => p[1]), ms = D.index.map(p => p[0]), e = S.length - 1, top = S.indexOf(Math.max(...S));
+  // Bitcoin is compared only when every month of the index has a price
+  const B = D.btc.length === S.length && !D.btc.includes(null) ? D.btc : null;
   charts.push({
-    tab: "Индекс MEDIANA", title: "Индекс MEDIANA",
-    text: "Что стало с 1000 $, вложенными поровну во все проекты выборки 1 апреля 2022 года. Закрывшийся проект теряет свою долю. На графике — значения из выпусков исследования, с " + label(ms[0]) + ".",
-    fact: `${cap(label(ms[e]))}: ${usd(S[e])}, ${pct((S[e] / S[e - 1] - 1) * 100)} за месяц. Максимум — ${usd(S[top])}, ${label(ms[top])}.`,
-    legend: [["--accent", "Индекс MEDIANA", 1], ["--muted", "Вложено 1000 $", 2]],
-    n: S.length, lo: 0, hi: Math.max(1000, ...S), fmt: usd, ticks: years(ms), name: i => label(ms[i]),
-    row: i => [["--accent", "Индекс", num(S[i], 2) + " $"]], dots: i => [[S[i], "--accent"]],
+    key: "index", tab: "Индекс MEDIANA", title: B ? "Индекс MEDIANA и биткоин" : "Индекс MEDIANA",
+    text: `Что стало с 1000 $, вложенными поровну во все проекты выборки 1 апреля 2022 года. Закрывшийся проект теряет свою долю. ${B ? "Для сравнения — те же 1000 $, на которые в тот же день купили биткоин и просто держали. " : ""}На графике — значения из выпусков исследования, с ${label(ms[0])}.`,
+    fact: `${cap(label(ms[e]))}: ${usd(S[e])}, ${pct((S[e] / S[e - 1] - 1) * 100)} за месяц. Максимум — ${usd(S[top])}, ${label(ms[top])}.${B ? ` Биткоин — ${usd(B[e])}.` : ""}`,
+    legend: [["--accent", "Индекс MEDIANA", 1], ...(B ? [["--btc", "Биткоин", 1]] : []), ["--muted", "Вложено 1000 $", 2]],
+    n: S.length, lo: 0, hi: Math.max(1000, ...S, ...(B || [])), fmt: usd, ticks: years(ms), name: i => label(ms[i]),
+    row: i => [["--accent", "Индекс", num(S[i], 2) + " $"], ...(B ? [["--btc", "Биткоин", num(B[i], 2) + " $"]] : [])],
+    dots: i => [[S[i], "--accent"], ...(B ? [[B[i], "--btc"]] : [])],
     paint: (x, y, W, x0) =>
       `<path d="${line(S, x, y)}L${x(e)} ${y(0)}L${x(0)} ${y(0)}Z" fill="var(--accent)" opacity=".1"/>` +
       `<line x1="${x0}" x2="${W}" y1="${y(1000)}" y2="${y(1000)}" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="6 4"/>` +
+      (B ? stroke(line(B, x, y), "--btc") + dot(x(e), y(B[e]), "--btc") + val(x(e), Math.min(...B.filter((_, i) => x(e) - x(i) < 60).map(y)), usd(B[e]), W) : "") +
       stroke(line(S, x, y), "--accent") + dot(x(top), y(S[top]), "--accent") + val(x(top), y(S[top]), usd(S[top]), W) +
       dot(x(e), y(S[e]), "--accent") + val(x(e), y(S[e]), usd(S[e]), W, S[e] < S[e - 1])
   });
@@ -114,7 +138,7 @@ if (D.index.length > 1) {
 {
   const {q1, med, q3, n, pos} = D, share = i => Math.round(pos[i] / n[i] * 100) + "%";
   charts.push({
-    tab: "Разброс результатов", title: "Как по-разному зарабатывают проекты",
+    key: "spread", tab: "Разброс результатов", title: "Как по-разному зарабатывают проекты",
     text: "Линия — медиана: половина проектов сработала лучше, половина хуже. Полоса — средняя половина проектов, без четверти лучших и четверти худших.",
     fact: `${cap(label(M[L]))}: медиана ${pct(med[L])}, средняя половина — от ${pct(q1[L])} до ${pct(q3[L])}, в плюсе ${share(L)} проектов.`,
     legend: [["--accent", "Медиана за месяц", 1], ["--accent", "Средняя половина проектов", 0, .25]],
@@ -134,7 +158,7 @@ if (D.index.length > 1) {
   const cell = (x, y, i, k) => { const w = x(1) - x(0), g = w > 6 ? 1 : .4; return `x="${(x(i) - w / 2).toFixed(2)}" y="${(y(k + 1) + .5).toFixed(2)}" width="${(w - g).toFixed(2)}" height="${(y(k) - y(k + 1) - 1).toFixed(2)}"`; };
   let k = best;
   charts.push({
-    tab: "Тепловая карта", title: "Сколько проектов и сколько заработали",
+    key: "heatmap", tab: "Тепловая карта", title: "Сколько проектов и сколько заработали",
     text: "Столбец — месяц, строка — доходность за месяц. Чем насыщеннее клетка, тем больше доля проектов с таким результатом. Линия отделяет убыток от прибыли; нулевой результат — в строке «0…+2%».",
     fact: `${cap(label(M[L]))}: в минусе ${loss} из ${n[L]} проектов. Самый частый результат — ${R[best]}, проектов: ${heat[L][best]}.`,
     legend: [0, .1, .2, .3, .4].map((s, i) => ["--accent", ["Доля проектов: 0%", "10%", "20%", "30%", "40% и больше"][i], 0, shade(s)]),
@@ -151,7 +175,7 @@ if (D.index.length > 1) {
 {
   const {born, died, n} = D, y0 = M[L].slice(3), sum = a => a.reduce((s, v, i) => s + (M[i].endsWith("." + y0) ? v : 0), 0);
   charts.push({
-    tab: "Новые и закрытые", title: "Новые и закрытые проекты",
+    key: "flow", tab: "Новые и закрытые", title: "Новые и закрытые проекты",
     text: "Вверх — проекты, чья история началась в этом месяце, вниз — прекратившие работу. Стартовая выборка мая 2021 года в новые не входит.",
     fact: `С начала 20${y0} года: новых — ${sum(born)}, закрылись — ${sum(died)}. Сейчас работают ${n[L]}.`,
     legend: [["--gain", "Новые"], ["--loss", "Закрылись"]],
@@ -168,7 +192,7 @@ if (D.index.length > 1) {
 {
   const S = D.survival, e = S.length - 1, at = [12, 24, 36, 48, 60].filter(i => i <= e), rate = i => num(S[i]) + "%";
   charts.push({
-    tab: "Сколько живут", title: "Сколько проектов доживает до года, двух, трёх",
+    key: "survival", tab: "Сколько живут", title: "Сколько проектов доживает до года, двух, трёх",
     text: "Доля проектов, которые всё ещё работают спустя столько месяцев наблюдения. Проекты, работающие сейчас, учтены за тот срок, который уже прошли (оценка Каплана — Мейера).",
     fact: [[12, "Год проработали"], [24, "два года"], [36, "три года"]].filter(a => a[0] <= e).map(([i, t]) => `${t} — ${rate(i)}`).join(", ") + ".",
     legend: [["--accent", "Доля работающих проектов", 1]],
@@ -183,27 +207,37 @@ if (D.index.length > 1) {
 }
 {
   // Every project from its own first month; x is the end of a month, 0 is the start of the first one
-  const P = D.equity.map(([name, from, v]) => ({name, from, v, to: from + v.length - 1, end: v[v.length - 1]})), FLOOR = 10;
+  const P = D.equity.map(([name, slug, from, v]) => ({name, slug, from, v, to: from + v.length - 1, end: v[v.length - 1]})), FLOOR = 10;
   const alive = p => p.to === M.length, colour = p => alive(p) ? "--accent" : "--muted", at = i => P.filter(p => p.from <= i && i <= p.to);
   const count = f => P.filter(f).length, name = i => i ? label(M[i - 1]) : "Старт";
   const path = (p, x, y) => p.v.map((v, k) => (k ? "L" : "M") + x(p.from + k).toFixed(1) + " " + y(v).toFixed(1)).join("");
+  const COLOURS = ["--accent", "--btc", "--gain"], pins = [null, null, null];  // a pinned project keeps its colour
+  const pinned = () => pins.filter(Boolean), mark = p => pins.includes(p) ? COLOURS[pins.indexOf(p)] : pinned().length ? "--ink" : colour(p);
+  const twice = new Set(P.map(p => p.name).filter((v, i, a) => a.indexOf(v) !== i));
+  P.forEach(p => { p.title = twice.has(p.name) ? `${p.name}, с ${label(M[p.from])}` : p.name; });
   let sel = P.filter(alive).sort((a, b) => b.end - a.end)[0] || P[0];
   charts.push({
-    tab: "Все проекты", title: "Кривые эквити всех проектов",
-    text: "Каждая линия — один проект: что стало с 1000 $, вложенными в начале его первого месяца, если прибыль реинвестировать. Шкала логарифмическая: каждое деление — в 10 раз больше. Наведите на линию, чтобы увидеть проект.",
+    key: "equity", tab: "Все проекты", title: "Кривые эквити всех проектов",
+    text: "Каждая линия — один проект: что стало с 1000 $, вложенными в начале его первого месяца, если прибыль реинвестировать. Шкала логарифмическая: каждое деление — в 10 раз больше. Найдите проект в поиске или нажмите на его линию: до трёх проектов можно сравнить между собой.",
     fact: `Всего проектов — ${P.length}. По последним данным каждого в плюсе ${count(p => p.end > 1000)}, выросли больше чем в 10 раз — ${count(p => p.end > 10000)}, потеряли больше половины — ${count(p => p.end < 500)}.`,
     legend: [["--accent", "Работают сейчас", 1], ["--muted", "Закрылись", 1], ["--ink", "Вложено 1000 $", 2]],
     n: M.length + 1, log: true, lo: FLOOR, hi: Math.max(...P.flatMap(p => p.v)) * 1.2, fmt: usd, ticks: years(M).map(([i, t]) => [i + 1, t]), name,
     clamp: i => Math.max(sel.from, Math.min(sel.to, i)),
     near: (i, py, y) => { sel = at(i).reduce((a, b) => Math.abs(y(b.v[i - b.from]) - py) < Math.abs(y(a.v[i - a.from]) - py) ? b : a); },
     next: (i, k) => { const a = at(i).sort((p, q) => p.v[i - p.from] - q.v[i - q.from]); sel = a[Math.max(0, Math.min(a.length - 1, a.indexOf(sel) + k))]; },
-    row: i => [[colour(sel), sel.name, usd(sel.v[i - sel.from])], ["", alive(sel) ? "работает сейчас" : "закрылся, последний месяц — " + name(sel.to), ""]],
-    dots: i => [[sel.v[i - sel.from], colour(sel)]],
-    over: (x, y) => { const d = path(sel, x, y); return `<path d="${d}" fill="none" stroke="var(--surface)" stroke-width="7" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="var(${alive(sel) ? "--accent" : "--ink"})" stroke-width="3" stroke-linejoin="round"/>`; },
-    table: () => [["", "Первый месяц", "Последний месяц", "Из 1000 $ стало"], ...[...P].sort((a, b) => b.end - a.end).map(p => [p.name, name(p.from + 1), name(p.to), usd(p.end)])],
+    row: i => [[mark(sel), sel.title, usd(sel.v[i - sel.from])], ["", alive(sel) ? "работает сейчас" : "закрылся, последний месяц — " + name(sel.to), ""],
+      ...pinned().filter(p => p !== sel).map(p => [mark(p), p.title, p.from <= i && i <= p.to ? usd(p.v[i - p.from]) : "—"])],
+    dots: i => [sel, ...pinned().filter(p => p !== sel && p.from <= i && i <= p.to)].map(p => [p.v[i - p.from], mark(p)]),
+    projects: P, pinned, mark, link: () => pinned().map(p => p.slug).join(","),
+    toggle: p => { const at = pins.indexOf(p), free = pins.indexOf(null); if (at >= 0) pins[at] = null; else if (free >= 0) { pins[free] = p; sel = p; } },
+    toggleNearest() { this.toggle(sel); },
+    over: (x, y) => { const d = path(sel, x, y); return `<path d="${d}" fill="none" stroke="var(--surface)" stroke-width="7" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="var(${mark(sel) === "--muted" ? "--ink" : mark(sel)})" stroke-width="3" stroke-linejoin="round"/>`; },
+    table: () => [["", "Первый месяц", "Последний месяц", "Из 1000 $ стало"], ...[...P].sort((a, b) => b.end - a.end).map(p => [p.title, name(p.from + 1), name(p.to), usd(p.end)])],
     paint: (x, y, W, x0) => {
       const group = (list, c, w, o) => `<g fill="none" stroke="var(${c})" stroke-width="${w}" stroke-opacity="${o}" stroke-linejoin="round">${list.map(p => `<path d="${path(p, x, y)}"/>`).join("")}</g>`;
-      return group(P.filter(p => !alive(p)), "--muted", 1, .4) + group(P.filter(alive), "--accent", 1.5, .8) +
+      const some = pinned().length, rest = P.filter(p => !pins.includes(p));
+      return (some ? group(rest, "--muted", 1, .22) : group(rest.filter(p => !alive(p)), "--muted", 1, .4) + group(rest.filter(alive), "--accent", 1.5, .8)) +
+        pinned().map(p => group([p], "--surface", 6, 1) + group([p], mark(p), 2.5, 1)).join("") +
         `<line x1="${x0}" x2="${W}" y1="${y(1000)}" y2="${y(1000)}" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="6 4"/>`;
     }
   });
@@ -214,7 +248,9 @@ const nice = (lo, hi) => {
   const t = []; for (let v = Math.floor(lo / step) * step; v < hi + step; v += step) t.push(v); return t;
 };
 
-const panel = $("#mc-panel"), returns = $("#returns");
+const panel = $("#mc-panel"), tools = $(".mc-tools"), find = $(".mc-tools input");
+const all = [...charts.map(c => ({key: c.key, tab: c.tab, panel})),
+  {key: "risk", tab: "Доходность и риск", panel: $("#mc-risk")}, {key: "returns", tab: "Доходность по месяцам", panel: $("#returns")}];
 let cur = 0, geo = null, point = -1;
 
 function draw() {
@@ -222,7 +258,7 @@ function draw() {
   if (!W) return;
   // a log scale has a line at every power of ten; what is below its bottom is drawn on the bottom line
   const t = c.log ? [1, 2, 3, 4, 5, 6, 7].map(k => 10 ** k).filter(v => v >= c.lo && v <= c.hi) : nice(c.lo, c.hi);
-  const f = c.log ? v => Math.log10(Math.max(v, c.lo)) : v => v, lo = f(t[0]), hi = f(c.log ? c.hi : t[t.length - 1]), l = c.rows ? 82 : c.log ? 70 : 52, r = 14, top = 22, bot = 28;
+  const f = c.log ? v => Math.log10(Math.max(v, c.lo)) : v => v, lo = f(t[0]), hi = f(c.log ? c.hi : t[t.length - 1]), l = c.rows ? 82 : c.log ? 70 : c.hi >= 1000 ? 60 : 52, r = 14, top = 22, bot = 28;
   const pad = c.band ? (W - l - r) / c.n / 2 : 0;
   const x = i => l + pad + i / (c.n - 1) * (W - l - r - 2 * pad), y = v => top + (hi - f(v)) / (hi - lo) * (H - top - bot);
   // rows of a heatmap are named in the middle and have no grid
@@ -249,7 +285,7 @@ function show(i) {
   tip.style.transform = `translate(${Math.max(0, x(i) + 14 + w > W ? x(i) - w - 14 : x(i) + 14)}px,${top}px)`;
   tip.style.opacity = 1;
 }
-function hide() { point = -1; tip.style.opacity = 0; const g = svg.querySelector(".hover"); if (g) g.innerHTML = ""; }
+function hide() { point = -1; tip.style.opacity = 0; tip.style.transform = ""; const g = svg.querySelector(".hover"); if (g) g.innerHTML = ""; }
 
 function table() {
   const c = charts[cur], t = document.createElement("table"), add = (cells, tag) => { const tr = t.insertRow(); cells.forEach(v => { const el = document.createElement(tag); el.textContent = v; tr.append(el); }); };
@@ -262,28 +298,68 @@ function table() {
 }
 
 function open(i, focus) {
+  now = i;
   [...tabs.children].forEach((b, k) => { b.setAttribute("aria-selected", k === i); b.tabIndex = k === i ? 0 : -1; });
   if (focus) tabs.children[i].focus();
   const c = charts[i];
-  panel.hidden = !c; returns.hidden = !!c;
-  if (!c) return;  // the last tab is the table
+  for (const t of all) t.panel.hidden = t.panel !== all[i].panel;
+  if (!c) return;  // a ready panel
   cur = i; panel.setAttribute("aria-labelledby", "mc-tab-" + i);
   $("h3").textContent = c.title; $(".mc-text").textContent = c.text; $(".mc-fact").textContent = c.fact;
   svg.setAttribute("aria-label", c.title + ". " + c.fact);
   const lg = $(".mc-legend"); lg.hidden = c.legend.length < 2; lg.style.display = lg.hidden ? "none" : "";
   lg.innerHTML = c.legend.map(([k, name, ln, o]) => `<span><i class="${["", "line", "dash"][ln || 0]}" style="background-color:var(${k});opacity:${o || 1}"></i>${name}</span>`).join("");
+  tools.hidden = !c.projects; if (c.projects) chips(c);
   draw(); if (more.open) table();
 }
 
-[...charts.map(c => c.tab), "Доходность"].forEach((name, i) => {
+// Projects picked for comparison
+function chips(c) {
+  $(".mc-chips").replaceChildren(...c.pinned().map(p => {
+    const chip = document.createElement("span"), key = document.createElement("i"), a = document.createElement("a"), b = document.createElement("b"), x = document.createElement("button");
+    key.style.background = `var(${c.mark(p)})`; a.href = "/projects/" + p.slug; a.textContent = p.title; a.title = "Открыть карточку проекта"; b.textContent = usd(p.end);
+    x.type = "button"; x.textContent = "×"; x.setAttribute("aria-label", "Убрать " + p.title); x.addEventListener("click", () => { c.toggle(p); picked(c); find.focus(); });
+    chip.append(key, a, b, x); return chip;
+  }));
+  $(".mc-legend").style.display = c.pinned().length ? "none" : "";  // the chips are the legend then
+  find.disabled = c.pinned().length === 3; find.placeholder = find.disabled ? "Выбрано три проекта" : c.pinned().length ? "Добавить к сравнению" : "Найти проект";
+}
+const picked = c => { chips(c); draw(); address(); };
+const equity = charts.find(c => c.projects);
+$("#mc-names").replaceChildren(...equity.projects.map(p => p.title).sort((a, b) => a.localeCompare(b, "ru")).map(t => { const o = document.createElement("option"); o.value = t; return o; }));
+const search = loose => {
+  const q = find.value.trim().toLowerCase(); if (!q) return;
+  const free = equity.projects.filter(p => !equity.pinned().includes(p));
+  const p = free.find(p => p.title.toLowerCase() === q) || loose && free.find(p => p.title.toLowerCase().includes(q));
+  if (p) { find.value = ""; equity.toggle(p); picked(equity); }
+};
+// Picking from the list gives the whole name at once; typing only searches on Enter
+find.addEventListener("input", e => { if (!e.inputType || e.inputType === "insertReplacementText") search(false); });
+find.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); search(true); } });
+svg.addEventListener("click", e => { const c = charts[cur]; if (c.projects) { pick(e); c.toggleNearest(); picked(c); } });
+
+// The address bar always holds the link to the open tab
+let now = 0;
+function address() { const k = all[now].key, link = charts[now]?.link?.(); history.replaceState(null, "", "#" + k + (link ? "=" + link : "")); }
+function follow() {
+  const [k, list] = location.hash.slice(1).split("="), i = all.findIndex(t => t.key === k);
+  if (i < 0) return false;
+  if (charts[i]?.projects && list) {
+    equity.pinned().forEach(equity.toggle);
+    list.split(",").slice(0, 3).forEach(s => { const p = equity.projects.find(p => p.slug === s); if (p && !equity.pinned().includes(p)) equity.toggle(p); });
+  }
+  open(i); return true;
+}
+
+all.forEach(({tab, panel}, i) => {
   const b = document.createElement("button");
-  b.type = "button"; b.id = "mc-tab-" + i; b.textContent = name;
-  b.setAttribute("role", "tab"); b.setAttribute("aria-controls", charts[i] ? "mc-panel" : "returns");
-  b.addEventListener("click", () => open(i)); tabs.append(b);
+  b.type = "button"; b.id = "mc-tab-" + i; b.textContent = tab;
+  b.setAttribute("role", "tab"); b.setAttribute("aria-controls", panel.id);
+  b.addEventListener("click", () => { open(i); address(); }); tabs.append(b);
 });
 tabs.addEventListener("keydown", e => {
   const k = {ArrowRight: 1, ArrowLeft: -1}[e.key];
-  if (k) { e.preventDefault(); const all = [...tabs.children]; open((all.indexOf(e.target) + k + all.length) % all.length, true); }
+  if (k) { e.preventDefault(); open((now + k + all.length) % all.length, true); address(); }
 });
 const pick = e => {
   const c = charts[cur], a = geo.x(0), b = geo.x(c.n - 1), box = svg.getBoundingClientRect();
@@ -304,8 +380,9 @@ svg.addEventListener("keydown", e => {
 more.addEventListener("toggle", () => { if (more.open) table(); });
 let width = 0;
 new ResizeObserver(() => { if (svg.clientWidth !== width) { width = svg.clientWidth; draw(); } }).observe(svg);
-// Links to #returns open the table before the browser scrolls to it
-document.addEventListener("click", e => { if (e.target.closest('a[href="#returns"]')) open(charts.length); });
-open(location.hash === "#returns" ? charts.length : 0);
+const scroll = () => root.scrollIntoView();
+if (!follow()) open(0);
+else if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", scroll); else scroll();
+addEventListener("hashchange", () => { if (follow()) scroll(); });
 })();
 </script>

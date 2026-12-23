@@ -8,6 +8,7 @@ import csv
 import io
 import re
 from bisect import bisect_right
+from collections import Counter
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -33,6 +34,7 @@ INDEX_FILE = HTML_DIR / "page.html"
 DRAFTS_DIR = BASE_DIR / "drafts"
 EXPLORER_FILE = HTML_DIR / "explorer.html"  # project explorer widget, filled from the newest CSV
 CHARTS_FILE = HTML_DIR / "charts.html"  # market charts in tabs on "/", filled from the newest CSV and research
+BTC_FILE = STATIC_DIR / "btc-usd.csv"  # month-end bitcoin price, kept by sync_btc.py
 PROJECTS_FILE = HTML_DIR / "projects.html"  # standalone page for the widget: /projects
 
 SITE_URL = "https://mediana-research.com"
@@ -54,12 +56,16 @@ RESEARCH_PDF = re.compile(rf"mediana-research_({'|'.join(MONTHS_EN)})(\d{{4}})\.
 DATA_CSV = re.compile(r"mediana-research_(0[1-9]|1[0-2])(\d{4})\.csv")
 EXPLORER_MARK = "<!--MX:EXPLORER-->"
 CSV_MARK = "<!--MX:CSV-->"
+SLUGS_MARK = "<!--MX:SLUGS-->"
 RETURNS_MARK = "<!--MX:RETURNS-->"
 CHARTS_MARK = "<!--MX:CHARTS-->"
 CHART_DATA_MARK = "<!--MX:CHARTDATA-->"
 INDEX_SERIES = re.compile(r'"idx": (\[\[.*?\]\])')  # published MEDIANA index inside a research page
 HEAT_EDGES = [-20, -10, -5, -2, 0, 2, 5, 10, 20]  # heatmap rows, % a month; the same rows are named in charts.html
 MONTH_COLUMN = re.compile(r"(0[1-9]|1[0-2])\.(\d{2})")  # 05.21 ... 09.26
+OLD_NAME = re.compile(r"\(\s*ex\b\.?\s*([^)]*)\)?", re.I)  # "Meritocracy (ex. Old name)"
+CYRILLIC = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюя", (
+    "a b v g d e e zh z i y k l m n o p r s t u f h ts ch sh sch  y  e yu ya").split(" ")))
 SHEET_URL = (
     "https://docs.google.com/spreadsheets/d/e/2PACX-1vR04aAelBkYuAAWPwcN1cY5gu_8yQ8EDbyBoEe1xPfObbaO0bMUUlx6DkuHLsNLUCX9azVcsImTVXxf/pubhtml"
 )
@@ -354,16 +360,90 @@ def latest_draft() -> Optional[Path]:
     return max(found)[1] if found else None
 
 
+def _slug(name: str) -> str:
+    latin = "".join(CYRILLIC.get(c, c) for c in name.lower())
+    return re.sub(r"[^a-z0-9]+", "-", latin).strip("-") or "project"
+
+
+@dataclass(frozen=True)
+class Project:
+    row: int  # row of the CSV
+    name: str
+    slug: str  # address of the card: /projects/{slug}
+    first: str  # MM.YY
+    last: str
+    active: bool
+    returns: tuple[float, ...]
+
+
+def project_list(data: str) -> list[Project]:
+    """Projects of a month's CSV with the address of each one's card.
+
+    The address is the name without its "(ex. ...)" part. Projects that share it also get their
+    first month, which never changes: trade-bm-0522.
+    """
+    rows = list(csv.reader(io.StringIO(data)))
+    if not rows:
+        return []
+    columns = [(j, h.strip()) for j, h in enumerate(rows[0]) if MONTH_COLUMN.fullmatch(h.strip())]
+    found = []
+    for i, r in enumerate(rows[1:], 1):
+        known = [(m, v) for j, m in columns if j < len(r) and (v := _number(r[j])) is not None]
+        if known and r[0].strip():
+            name = r[0].strip()
+            found.append((i, name, _slug(OLD_NAME.sub("", name)), known))
+    shared = Counter(slug for _, _, slug, _ in found)
+    taken: Counter = Counter()
+    projects = []
+    for i, name, slug, known in found:
+        if shared[slug] > 1:
+            slug += "-" + known[0][0].replace(".", "")
+        taken[slug] += 1
+        if taken[slug] > 1:
+            slug += f"-{taken[slug]}"
+        projects.append(Project(i, name, slug, known[0][0], known[-1][0], known[-1][0] == columns[-1][1],
+                                tuple(v for _, v in known)))
+    return projects
+
+
+def find_project(projects: list[Project], slug: str) -> Optional[Project]:
+    """Project by address; an address from before a rename or before a namesake appeared still leads to it."""
+    def started(p: Project) -> tuple[str, str]:
+        return p.first[3:], p.first[:2]
+
+    for matches in (
+        lambda p: p.slug == slug,
+        lambda p: _slug(OLD_NAME.sub("", p.name)) == slug,
+        lambda p: any(_slug(old) == slug for old in OLD_NAME.findall(p.name)),
+    ):
+        if found := [p for p in projects if matches(p)]:
+            return min(found, key=started)
+    return None
+
+
+def btc_series(months: list[str]) -> list[Optional[float]]:
+    """What $1000 put into bitcoin on 1 April 2022 is worth at the end of each month, None where there is no price."""
+    if not BTC_FILE.is_file():
+        return []
+    with BTC_FILE.open(encoding="utf-8", newline="") as f:
+        price = {r["month"]: float(r["close"]) for r in csv.DictReader(f)}
+    start = price.get("03.22")  # the close of March is the price on 1 April, the day the index starts
+    if not start:
+        return []
+    return [round(price[m] / start * 1000, 2) if m in price else None for m in months]
+
+
 def chart_data(data: str, research: str) -> dict:
     """Numbers for charts.html: monthly series from a month's CSV, the index from a research page."""
     rows = list(csv.reader(io.StringIO(data)))
     columns = [(j, h.strip()) for j, h in enumerate(rows[0]) if MONTH_COLUMN.fullmatch(h.strip())]
     projects, names = [], []
-    for r in rows[1:]:
+    slugs = {p.row: p.slug for p in project_list(data)}
+    for row, r in enumerate(rows[1:], 1):
         returns = [_number(r[j]) if j < len(r) else None for j, _ in columns]
         if r and r[0].strip() and any(v is not None for v in returns):
             projects.append(returns)
-            names.append(r[0].strip())
+            names.append((r[0].strip(), slugs[row]))
     size = len(columns)
     n, pos, q1, med, q3, heat = [], [], [], [], [], []
     for i in range(size):
@@ -400,20 +480,22 @@ def chart_data(data: str, research: str) -> dict:
         survival.append(round(share * 100, 1))
 
     # Equity of every project: $1000 put in before its first month, returns compounded; a wiped-out one stays at 0.
-    equity = []  # [name, index of the first month, [value before it, value after each month]]
-    for name, p in zip(names, projects):
+    equity = []  # [name, address of the card, index of the first month, [value before it, value after each month]]
+    for (name, slug), p in zip(names, projects):
         known = [i for i, v in enumerate(p) if v is not None]
         value, curve = 1000.0, [1000]
         for v in p[known[0]:known[-1] + 1]:
             value = max(0.0, value * (1 + (v or 0) / 100))
             curve.append(round(value))
-        equity.append([name, known[0], curve])
+        equity.append([name, slug, known[0], curve])
 
-    index = INDEX_SERIES.search(research)
+    found = INDEX_SERIES.search(research)
+    index = json.loads(found[1]) if found else []
     return {
         "months": [h for _, h in columns], "n": n, "pos": pos, "q1": q1, "med": med, "q3": q3,
         "born": born, "died": died, "survival": survival, "equity": equity, "heat": heat,
-        "index": json.loads(index[1]) if index else [],
+        "index": index,
+        "btc": btc_series([m for m, _ in index]),
     }
 
 
@@ -450,6 +532,7 @@ def _render(template: Path, csv: Optional[Path], draft: Optional[Path], signatur
             EXPLORER_FILE.read_text(encoding="utf-8")
             .replace("{{CSV_NAME}}", csv.name)
             .replace("{{PERIOD}}", period)
+            .replace(SLUGS_MARK, json.dumps({p.row: p.slug for p in project_list(data)}, separators=(",", ":")))
             .replace(CSV_MARK, data)
         )
     else:
@@ -475,7 +558,7 @@ def rendered_page(template: Path) -> CachedPage:
     """Template with the explorer and the newest CSV inside, built once and kept in memory
     (plain and gzipped) until the template, the widget or the CSV changes."""
     csv, draft = latest_csv(), latest_draft()
-    return _render(template, csv, draft, _signature(template, EXPLORER_FILE, CHARTS_FILE, csv, draft))
+    return _render(template, csv, draft, _signature(template, EXPLORER_FILE, CHARTS_FILE, BTC_FILE if BTC_FILE.is_file() else None, csv, draft))
 
 
 def cached_html(request: Request, template: Path) -> Response:
@@ -505,6 +588,51 @@ def page_index(request: Request) -> Response:
 @app.api_route("/projects", methods=["GET", "HEAD"])
 def page_projects(request: Request) -> Response:
     return cached_html(request, PROJECTS_FILE)
+
+
+@lru_cache(maxsize=2)
+def _projects_of(csv: Path, signature: tuple) -> list[Project]:
+    return project_list(csv.read_text(encoding="utf-8-sig"))
+
+
+@app.api_route("/projects/{slug}", methods=["GET", "HEAD"])
+def page_project(request: Request, slug: str) -> Response:
+    """Link to one project: the /projects page with that project's card open (explorer.html reads the address).
+
+    Title and description are the project's own, for link previews; canonical stays /projects, because
+    the page itself is the same for every project.
+    """
+    csv = latest_csv()
+    project = find_project(_projects_of(csv, _signature(csv)), slug.lower()) if csv else None
+    if not project:
+        raise HTTPException(status_code=404)
+    if project.slug != slug:
+        return RedirectResponse(f"/projects/{project.slug}", status_code=302)
+    total = 1.0
+    for r in project.returns:
+        total *= max(0.0, 1 + r / 100)
+
+    def month(m: str) -> str:
+        return f"{MONTHS_RU[int(m[:2]) - 1]} 20{m[3:]}"
+
+    growth = f"{(total - 1) * 100:+,.0f}".replace(",", "\u00a0").replace("-", "\u2212")
+    status = "работает" if project.active else f"закрыт, последний месяц — {month(project.last)}"
+    title = f"{project.name}: доходность и просадка"
+    description = (
+        f"Доходность за всё время {growth}%, месяцев в выборке: {len(project.returns)}, первый — {month(project.first)}. "
+        f"Статус: {status}. Доходность по месяцам и сравнение с рынком."
+    )
+    page = rendered_page(PROJECTS_FILE).body.decode()
+    head, rest = page.split("</head>", 1)
+    for tag, value in (
+        (r"(<title>).*?(</title>)", f"{title} | {SITE_NAME}"),
+        (r'(<meta name="description" content=").*?(">)', description),
+        (r'(<meta property="og:title" content=").*?(">)', title),
+        (r'(<meta property="og:description" content=").*?(">)', description),
+        (r'(<meta property="og:url" content=").*?(">)', f"{SITE_URL}/projects/{project.slug}"),
+    ):
+        head = re.sub(tag, lambda m: m[1] + html.escape(value) + m[2], head, count=1, flags=re.S)
+    return HTMLResponse(head + "</head>" + rest, headers={"Cache-Control": "public, max-age=300"})
 
 
 @app.api_route("/article/{year}/{month}", methods=["GET", "HEAD"])
