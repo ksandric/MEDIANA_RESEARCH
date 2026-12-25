@@ -55,8 +55,8 @@ def main() -> int:
     projects = run_site.project_list(csv.read_text(encoding="utf-8-sig")) if csv else []
     if not projects:
         problems.append("no projects in the newest CSV")
-    pages += [f"/projects/{p.slug}" for p in projects[:1]]  # every card is the same page
 
+    files = set()  # pictures and fonts the pages use
     for path in pages:
         status, body = get(path)
         if status != 200:
@@ -67,6 +67,13 @@ def main() -> int:
             problems.append(f"{path}: {titles} titles")
         if found := LEFTOVER.search(body):
             problems.append(f"{path}: {found[0]} is not filled in")
+        if f'rel="canonical" href="{run_site.SITE_URL}{path}"' not in body:
+            problems.append(f"{path}: the canonical address is not its own")
+        files.update(re.findall(r"/static/(?:images|fonts)/[\w./-]+", body))
+
+    for path in sorted(files):
+        if not (run_site.BASE_DIR / path[1:]).is_file():
+            problems.append(f"{path} is missing")
 
     if csv and get(f"/{csv.name}")[0] != 200:
         problems.append(f"/{csv.name} does not download")

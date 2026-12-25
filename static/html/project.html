@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<!-- Page of one project, /projects/{slug}: run_site.py (project_page) fills in the marks from the newest CSV. -->
+<title>{{TITLE}} | Mediana Research</title>
+<meta name="description" content="{{DESCRIPTION}}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="canonical" href="{{URL}}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Mediana Research">
+<meta property="og:locale" content="ru_RU">
+<meta property="og:title" content="{{TITLE}}">
+<meta property="og:description" content="{{DESCRIPTION}}">
+<meta property="og:url" content="{{URL}}">
+<meta property="og:image" content="https://mediana-research.com/static/images/icon-512.png">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="/static/images/icon-180.png" type="image/png" sizes="180x180">
+<link rel="apple-touch-icon" href="/static/images/icon-180.png">
+<meta name="theme-color" content="#332b40">
+<!--MX:FONTS-->
+<script type="application/ld+json"><!--MX:BREADCRUMBS--></script>
+<style>
+:root{--bg:#f6f5f9;--surface:#fff;--ink:#1f1a29;--muted:#6d6779;--faint:#a39db0;--line:#e7e3ee;--accent:#6a4cf0;--chip:#f1eef8;--gain:#0f8b8d;--loss:#e0612f}
+@media (prefers-color-scheme:dark){:root{--bg:#131019;--surface:#1d1926;--ink:#edeaf4;--muted:#a8a1b6;--faint:#6f687d;--line:#2e283a;--accent:#ab98ff;--chip:#292335;--gain:#3cbfb4;--loss:#f08a5d;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Raleway",system-ui,-apple-system,"Segoe UI",sans-serif;font-feature-settings:"lnum" 1;-webkit-font-smoothing:antialiased}
+.wrap{max-width:960px;margin:0 auto;padding:0 20px}
+.top{color:#fff;background:linear-gradient(160deg,#3b3149 0%,#332b40 45%,#1c1725 100%)}
+.top .wrap{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-block:20px}
+.top a{color:#fff;text-decoration:none}
+.brand{font-weight:800;letter-spacing:.14em;font-size:14px}
+.top nav{display:flex;gap:22px;font-size:14px;font-weight:600}
+main.wrap{padding-block:28px 64px}
+main a{color:var(--accent);font-weight:600}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
+.crumbs{margin:0;font-size:14px;color:var(--muted)}
+h1{margin:10px 0 0;font-size:clamp(26px,4.4vw,40px);line-height:1.15;font-weight:800;overflow-wrap:anywhere}
+.lead{margin:14px 0 0;max-width:66ch;color:var(--muted)}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:24px 0}
+.stats div,.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.stats b{display:block;font-size:22px;line-height:1.2;font-weight:800;font-variant-numeric:tabular-nums}
+.stats span{font-size:13px;color:var(--muted)}
+.card{border-radius:18px;padding:20px;margin:0 0 20px}
+h2{margin:0 0 10px;font-size:20px;line-height:1.25;font-weight:800}
+.legend{display:flex;gap:6px 18px;flex-wrap:wrap;margin:0 0 8px;font-size:13px;font-weight:600;color:var(--muted)}
+.legend i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:6px;vertical-align:4px}
+svg{display:block;width:100%;height:auto;overflow:visible}
+svg text{fill:var(--muted);font:600 11px "Raleway",system-ui,sans-serif;font-feature-settings:"lnum" 1}
+svg line{stroke:var(--line)}
+.scroll{overflow-x:auto}
+table{border-collapse:separate;border-spacing:2px;width:100%;min-width:820px;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
+th{padding:6px 4px;color:var(--muted);font-weight:700}
+td{padding:7px 4px;text-align:center;border-radius:5px;white-space:nowrap}
+td.up{background:color-mix(in srgb,var(--gain) calc(var(--a)*100%),transparent)}
+td.down{background:color-mix(in srgb,var(--loss) calc(var(--a)*100%),transparent)}
+td.na{color:var(--faint)}
+td.total{font-weight:800}
+.note{margin:10px 0 0;font-size:13px;color:var(--muted)}
+.links{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0;padding:0;list-style:none}
+footer{color:rgba(255,255,255,.6);background:#1c1725;font-size:14px}
+footer .wrap{padding-block:18px}
+footer a{color:#fff}
+@media (max-width:640px){.stats{grid-template-columns:1fr 1fr}.top nav a:not(:first-child){display:none}.card{padding:16px}}
+</style>
+<!--MX:METRIKA-->
+</head>
+<body>
+
+<div class="top">
+  <div class="wrap">
+    <a class="brand" href="/">MEDIANA RESEARCH</a>
+    <nav>
+      <a href="/projects">Все проекты</a>
+      <a href="/#research">Исследования</a>
+      <a href="https://t.me/MedianaResearch">Telegram</a>
+    </nav>
+  </div>
+</div>
+
+<main class="wrap">
+  <p class="crumbs"><a href="/">Mediana Research</a> / <a href="/projects">Проекты</a></p>
+  <h1>{{NAME}}</h1>
+  <p class="lead">{{LEAD}}</p>
+  <div class="stats"><!--MX:STATS--></div>
+  <section class="card">
+    <h2>Рост 100 вложенных единиц</h2>
+    <p class="legend"><span><i style="background:var(--accent)"></i>Проект</span><span><i style="background:var(--faint)"></i>Средний проект выборки за те же месяцы</span></p>
+    <!--MX:CHART-->
+  </section>
+  <section class="card">
+    <h2>Доходность по месяцам</h2>
+    <div class="scroll"><!--MX:TABLE--></div>
+    <p class="note">Итог — месяцы года, сложенные по сложному проценту. Просадка рассчитана по помесячным данным, поэтому может быть меньше реальной внутримесячной. Прошлая доходность не гарантирует будущую.</p>
+  </section>
+  <section class="card">
+    <h2>Смотрите также</h2>
+    <ul class="links"><!--MX:LINKS--></ul>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">© Mediana Research · данные за {{PERIOD}} · <a href="/">mediana-research.com</a></div>
+</footer>
+
+</body>
+</html>

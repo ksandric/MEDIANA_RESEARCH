@@ -17,9 +17,7 @@
 <link rel="icon" href="/static/images/icon-180.png" type="image/png" sizes="180x180">
 <link rel="apple-touch-icon" href="/static/images/icon-180.png">
 <meta name="theme-color" content="#332b40">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Raleway:wght@400;600;700;800&amp;display=swap">
+<!--MX:FONTS-->
 <style>
 :root{--brand:#332b40;--bg:#f6f5f9;--ink:#1f1a29;--muted:#6d6779}
 @media (prefers-color-scheme:dark){:root{--bg:#131019;--ink:#edeaf4;--muted:#a8a1b6;color-scheme:dark}}
@@ -38,6 +36,11 @@ header.intro{padding-block:36px 24px}
 h1{margin:0;font-size:clamp(28px,4vw,42px);line-height:1.1;font-weight:800;text-wrap:balance}
 .lead{margin:10px 0 0;color:var(--muted);max-width:62ch}
 main{padding-bottom:64px}
+.all{margin-top:22px;font-feature-settings:"lnum" 1}
+.all summary{cursor:pointer;font-weight:700}
+.all ul{columns:240px;gap:24px;margin:14px 0 0;padding:0;list-style:none;font-size:14px}
+.all li{break-inside:avoid;padding:3px 0;overflow-wrap:anywhere}
+.all a{color:inherit}
 footer{color:rgba(255,255,255,.6);background:#1c1725;font-size:14px}
 footer .wrap{padding-block:18px}
 footer a{color:#fff}
@@ -80,6 +83,10 @@ footer a{color:#fff}
     <p class="lead" id="mx-lead">Все проекты из выборки Mediana Research по данным за {{PERIOD}}.</p>
   </header>
   <!--MX:EXPLORER-->
+  <details class="all">
+    <summary>Все проекты по алфавиту</summary>
+    <ul><!--MX:PROJECTLINKS--></ul>
+  </details>
 </main>
 
 <footer>

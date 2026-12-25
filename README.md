@@ -46,6 +46,7 @@
 
 Ежемесячные выпуски включают веб-версию статьи, подробный аналитический отчёт в формате **PDF** и сырые данные в формате **CSV**.
 
+<!-- RESEARCH:START -->
 ### 🔹 2026 год
 
 | Месяц | Аналитическая статья | Отчёт (PDF) | Данные (CSV) |
@@ -119,6 +120,7 @@
 | **Май 2023** | [Читать онлайн](https://mediana-research.com/article/2023/05) | [📄 PDF](https://mediana-research.com/mediana-research_may2023.pdf) | [📊 CSV](https://mediana-research.com/mediana-research_052023.csv) |
 
 </details>
+<!-- RESEARCH:END -->
 
 ---
 

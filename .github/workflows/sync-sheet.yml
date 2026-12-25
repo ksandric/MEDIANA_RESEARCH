@@ -32,9 +32,12 @@ jobs:
         continue-on-error: true   # the sheet is published even when the exchange does not answer
         run: python sync_btc.py
 
+      - name: Rebuild the list of months in README
+        run: python update_readme.py
+
       - name: Commit if changed
         run: |
-          git add static/*.csv
+          git add static/*.csv README.md
           if git diff --cached --quiet; then
             echo "No changes"
             exit 0

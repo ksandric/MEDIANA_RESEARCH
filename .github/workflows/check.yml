@@ -1,0 +1,26 @@
+# Opens every page of the site on each push, with the server's Python and packages.
+# The server runs the same check before it switches to a new version (update.sh); here a mistake shows up sooner.
+name: Check site
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.9"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - run: python check_site.py
