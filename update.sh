@@ -85,8 +85,8 @@ main() {
     echo "$REMOTE" > "$STATE_FILE"
     log "Restart complete, the site answers."
 
-    # Tell Bing (IndexNow) about new or changed pages; a failure must not break the update
-    if git diff --name-only "${DEPLOYED:-$LOCAL}" "$REMOTE" | grep -Eq "^(static/|drafts/)"; then
+    # Tell Bing (IndexNow) which pages changed: indexnow.py compares them itself; a failure must not break the update
+    if git diff --name-only "${DEPLOYED:-$LOCAL}" "$REMOTE" | grep -Eq "^(static/|drafts/|run_site\.py|research\.py)"; then
         python3 indexnow.py || log "IndexNow ping failed."
     fi
 }

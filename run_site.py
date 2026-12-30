@@ -69,7 +69,13 @@ CHARTS_MARK = "<!--MX:CHARTS-->"
 CHART_DATA_MARK = "<!--MX:CHARTDATA-->"
 RESEARCH_MARK = "<!--MX:RESEARCH-->"
 PROJECT_LINKS_MARK = "<!--MX:PROJECTLINKS-->"
+DATASET_MARK = "<!--MX:DATASET-->"
 FONTS_MARK = "<!--MX:FONTS-->"
+# Headings of the research pages, put right while serving: the files keep the month alone in <h1>.
+RESEARCH_H1 = re.compile(rb'<h1>([^ <]+ 20\d\d)</h1>\s*<p class="sub">([^<]+)</p>')
+SUMMARY_H3 = re.compile(r"<h3>(Главное за месяц)</h3>".encode())
+WIDGET_H3 = re.compile(r"<h3>([^<$]+)</h3>")  # section titles of explorer.html; "$" is a script's template
+TITLE_LENGTH = 70  # search results cut longer titles
 ARCHIVE_CSS_MARK = b"<!--MX:ARCHIVECSS-->"
 INDEX_SERIES = re.compile(r'"idx": (\[\[.*?\]\])')  # published MEDIANA index inside a research page
 HEAT_EDGES = [-20, -10, -5, -2, 0, 2, 5, 10, 20]  # heatmap rows, % a month; the same rows are named in charts.html
@@ -180,8 +186,42 @@ async def http_error(request: Request, exc: StarletteHTTPException) -> Response:
 
 # ---------------------------------------------------------------- SEO
 
+def fit_title(*options: str) -> str:
+    """The first title search results show whole, or the last one."""
+    return next((t for t in options if len(t) <= TITLE_LENGTH), options[-1])
+
+
+def dataset(csv_file: Path, *, name: str, description: str, url: str) -> dict:
+    """schema.org Dataset of a month's CSV, for Google Dataset Search."""
+    with csv_file.open(encoding="utf-8-sig", newline="") as f:
+        months = [m for h in next(csv.reader(f), []) if (m := MONTH_COLUMN.fullmatch(h.strip()))]
+    data = {
+        "@context": "https://schema.org",
+        "@type": "Dataset",
+        "name": name,
+        "description": description,
+        "url": url,
+        "inLanguage": "ru",
+        "isAccessibleForFree": True,
+        "keywords": ["алготрейдинг", "криптовалюты", "доходность", "просадка", "выживаемость проектов"],
+        "variableMeasured": ["Доходность по месяцам, %", "Общая доходность, %", "Максимальная просадка, %",
+                             "Срок жизни, мес.", "Коэффициент Шарпа"],
+        "creator": {"@type": "Organization", "name": SITE_NAME, "url": SITE_URL + "/"},
+        "distribution": [{"@type": "DataDownload", "encodingFormat": "text/csv",
+                          "contentUrl": f"{SITE_URL}/{csv_file.name}"}],
+    }
+    if months:
+        data["temporalCoverage"] = f"20{months[0][2]}-{months[0][1]}/20{months[-1][2]}-{months[-1][1]}"
+    return data
+
+
+def ld_script(data: dict) -> str:
+    payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    return f'<script type="application/ld+json">{payload}</script>'
+
+
 def seo_head(*, title: str, headline: str, description: str, path: str,
-             published: Optional[str] = None, pdf: Optional[str] = None) -> bytes:
+             published: Optional[str] = None, pdf: Optional[str] = None, data: Optional[dict] = None) -> bytes:
     """<head> block for a research / press-release page.
 
     The tags are added while serving: a new month needs no manual SEO work.
@@ -232,9 +272,7 @@ def seo_head(*, title: str, headline: str, description: str, path: str,
         lines.append(f'<meta property="article:published_time" content="{published}"/>')
     if pdf:
         lines.append(f'<link rel="alternate" type="application/pdf" href="{SITE_URL}/{pdf}"/>')
-    for data in (article, breadcrumbs):
-        payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
-        lines.append(f'<script type="application/ld+json">{payload}</script>')
+    lines += [ld_script(d) for d in (article, breadcrumbs, data) if d]
     return "\n".join(lines).encode()
 
 
@@ -252,19 +290,71 @@ def press_releases() -> dict[tuple[str, str, str], tuple[str, Optional[str]]]:
     return _press_releases(INDEX_FILE.stat().st_mtime_ns)
 
 
+@lru_cache(maxsize=200)
+def _research_figures(page: Path, csv_file: Path, index_page: Optional[Path], signature: tuple) -> str:
+    text = re.sub(r"<[^>]+>", "", page.read_text(encoding="utf-8")).replace("\u2212", "-").replace("\u2013", "-")
+
+    def told(number: str) -> bool:
+        return re.search(rf"(?<![\d,]){re.escape(number)}(?![\d,]*\d)", text) is not None
+
+    data = csv_file.read_text(encoding="utf-8-sig")
+    projects = project_list(data)
+    m = DATA_CSV.fullmatch(csv_file.name)
+    month = f"{m[1]}.{m[2][2:]}"
+    working = [p.returns[-1] for p in projects if p.last == month]
+    found = []
+    if working:
+        average = f"{sum(working) / len(working):.1f}".replace(".", ",")
+        if told(average.lstrip("-")) and (average[0] != "-" or average in text):
+            sign = "" if average[0] == "-" or average == "0,0" else "+"
+            found.append(f"среднерыночная доходность {sign}{average}%".replace("-", "\u2212"))
+        if told(str(len(working))) and told(str(len(projects))):
+            found.append(f"работающих проектов — {len(working)} из {len(projects)}")
+    if index_page and (series := INDEX_SERIES.search(index_page.read_text(encoding="utf-8"))):
+        value = dict(json.loads(series[1])).get(month)
+        if value is not None and told(balance := f"{value:.2f}".replace(".", ",")):
+            found.append(f"индекс MEDIANA — {balance}$")
+    if found and not found[0].startswith("среднерыночная"):
+        found.append("анализ доходности и выживаемости")
+    return ", ".join(found)
+
+
+def research_figures(year: str, month: str) -> str:
+    """Main figures of a month for its description, counted from the month's CSV.
+
+    Only those the page itself names: the table may change after the research is out.
+    """
+    page, csv_file = research_draft(year, month), STATIC_DIR / f"mediana-research_{month}{year}.csv"
+    if not page.is_file():
+        page = HTML_DIR / f"{month}{year}.html"
+    if not page.is_file() or not csv_file.is_file():
+        return ""
+    draft = latest_draft()
+    return _research_figures(page, csv_file, draft, _signature(page, csv_file, draft))
+
+
 def research_head(year: str, month: str) -> bytes:
     period = f"{MONTHS_RU[int(month) - 1]} {year}"
     pdf = research_pdf(year, month)
+    csv_file = STATIC_DIR / f"mediana-research_{month}{year}.csv"
+    path = research_path(year, month) or f"/article/{year}/{month}"
+    figures = research_figures(year, month) or "доходность, убыточность и выживаемость проектов, индекс MEDIANA"
     return seo_head(
-        title=f"Алготрейдинг криптовалют: исследование рынка за {period} | {SITE_NAME}",
+        title=f"Рынок алготрейдинга криптовалют, {period} | {SITE_NAME}",
         headline=f"Рынок алгоритмического трейдинга криптовалют: исследование за {period}",
         description=(
-            f"Исследование {SITE_NAME} «Рынок алгоритмического трейдинга криптовалют» за {period}: "
-            "доходность, убыточность и выживаемость алготрейдинговых проектов, индекс MEDIANA. "
-            + ("Отчёт в PDF и данные в CSV." if pdf else "Данные в CSV.")
+            f"Рынок алготрейдинга криптовалют за {period}: {figures}. "
+            + ("Отчёт в PDF, данные в CSV." if pdf else "Данные в CSV.")
         ),
-        path=research_path(year, month) or f"/article/{year}/{month}",
+        path=path,
         pdf=pdf,
+        data=dataset(
+            csv_file,
+            name=f"Доходность алготрейдинговых проектов криптовалют: данные за {period}",
+            description=(f"Доходность алготрейдинговых проектов из выборки {SITE_NAME} по месяцам с мая 2021 года, "
+                         f"данные за {period}: просадка, срок жизни и коэффициенты каждого проекта."),
+            url=SITE_URL + path,
+        ) if csv_file.is_file() else None,
     )
 
 
@@ -329,8 +419,8 @@ def html_page(request: Request, path: Path, head: bytes, nav: tuple[bytes, bytes
         raise HTTPException(status_code=404)
     stat = path.stat()
     css = ARCHIVE_CSS_FILE.read_bytes()
-    # "nav" names the page layout: change it when the code below starts building pages differently.
-    key = f"nav-{stat.st_mtime_ns}-{stat.st_size}-".encode() + b"".join((head, METRIKA, css, *nav))
+    # "nav2" names the page layout: change it when the code below starts building pages differently.
+    key = f"nav2-{stat.st_mtime_ns}-{stat.st_size}-".encode() + b"".join((head, METRIKA, css, *nav))
     etag = '"' + hashlib.md5(key).hexdigest() + '"'
     headers = {
         "ETag": etag,
@@ -346,6 +436,11 @@ def html_page(request: Request, path: Path, head: bytes, nav: tuple[bytes, bytes
     if b'name="description"' in head:
         data = DESCRIPTION_TAG.sub(b"", data)  # the head brings its own
     data = TITLE_TAG.sub(b"", data, count=1)
+    # The topic joins the month in <h1>, looking as before
+    data = RESEARCH_H1.sub(
+        rb'<h1>\1 <span class="sub" style="display:block;margin-top:8px;font-weight:400;line-height:1.6">\2</span></h1>',
+        data, count=1)
+    data = SUMMARY_H3.sub(rb'<h2 style="font-size:18px;line-height:inherit;margin:0 0 8px;color:inherit">\1</h2>', data)
     # The tags go to the top of <head>, right after the charset: Bing misses a title that comes after a lot of CSS and JS.
     data, placed = CHARSET_TAG.subn(lambda m: m[0] + b"\n" + head, data, count=1)
     if not placed:
@@ -597,16 +692,35 @@ def research_list() -> str:
         for year, items in years.items())
 
 
-def project_label(project: Project, projects: list[Project]) -> str:
-    """Name for titles and lists; namesakes also get their first month."""
-    if sum(p.name.lower() == project.name.lower() for p in projects) > 1:
-        return f"{project.name} (с {_month(project.first, MONTHS_OF)})"
-    return project.name
+def project_labels(projects: list[Project], short: bool = False) -> dict[str, str]:
+    """Names for titles and lists by address, all different; short ones go without "(ex. ...)".
+
+    Namesakes also get their first month, or all their months when the first one is the same.
+    """
+    names = {p.slug: (OLD_NAME.sub("", p.name).strip(" ,") if short else "") or p.name for p in projects}
+    same = Counter(name.lower() for name in names.values())
+    started = Counter((names[p.slug].lower(), p.first) for p in projects)
+    labels: dict[str, str] = {}
+    taken: Counter = Counter()
+    for p in projects:
+        label = names[p.slug]
+        if same[label.lower()] > 1:
+            if started[label.lower(), p.first] > 1 and not p.active:
+                months = _month(p.first, MONTHS_RU)
+                label += f" ({months})" if p.first == p.last else f" ({months} — {_month(p.last, MONTHS_RU)})"
+            else:
+                label += f" (с {_month(p.first, MONTHS_OF)})"
+        taken[label.lower()] += 1
+        if taken[label.lower()] > 1:
+            label += f" № {taken[label.lower()]}"
+        labels[p.slug] = label
+    return labels
 
 
 def project_links(projects: list[Project]) -> str:
     """Plain links to every project's page, for those who come without JavaScript: search engines first of all."""
-    return "".join(f'<li><a href="/projects/{p.slug}">{html.escape(project_label(p, projects))}</a></li>'
+    labels = project_labels(projects)
+    return "".join(f'<li><a href="/projects/{p.slug}">{html.escape(labels[p.slug])}</a></li>'
                    for p in sorted(projects, key=lambda p: p.name.lower()))
 
 
@@ -652,6 +766,15 @@ def _render(template: Path, csv: Optional[Path], draft: Optional[Path], months: 
             .replace("{{CSV_SRC}}", source)
             .replace(CSV_MARK, "" if later else data)
         )
+        if template == PROJECTS_FILE:  # there the widget comes right after <h1>
+            widget = WIDGET_H3.sub(r"<h2>\1</h2>", widget)
+            page = page.replace(DATASET_MARK, ld_script(dataset(
+                csv,
+                name="Доходность алготрейдинговых проектов криптовалют по месяцам",
+                description=(f"Доходность всех алготрейдинговых проектов из выборки {SITE_NAME} по месяцам с мая 2021 года: "
+                             f"просадка, срок жизни и коэффициенты каждого проекта. Последние данные — за {period}."),
+                url=SITE_URL + "/projects",
+            )))
     else:
         period = "последний месяц"
         charts = ""
@@ -661,6 +784,7 @@ def _render(template: Path, csv: Optional[Path], draft: Optional[Path], months: 
         .replace(FONTS_MARK, FONTS)
         .replace(RESEARCH_MARK, months)
         .replace(PROJECT_LINKS_MARK, "")
+        .replace(DATASET_MARK, "")
         .replace(CHARTS_MARK, charts)
         .replace(EXPLORER_MARK, widget)
         .encode()
@@ -844,7 +968,8 @@ def _project_page(slug: str, csv_file: Path, signature: tuple) -> CachedPage:
     if re.match(r"https?://", site):
         links.insert(0, (site, "Мониторинг проекта ↗", ' rel="nofollow noopener" target="_blank"'))
     peers = [p for p in projects if p.first == project.first and p.slug != slug]
-    links += [(f"/projects/{p.slug}", project_label(p, projects), "") for p in sorted(peers, key=lambda p: not p.active)[:8]]
+    labels = project_labels(projects)
+    links += [(f"/projects/{p.slug}", labels[p.slug], "") for p in sorted(peers, key=lambda p: not p.active)[:8]]
 
     url = f"{SITE_URL}/projects/{slug}"
     crumbs = {
@@ -855,12 +980,14 @@ def _project_page(slug: str, csv_file: Path, signature: tuple) -> CachedPage:
                 ((SITE_NAME, SITE_URL + "/"), ("Проекты", SITE_URL + "/projects"), (project.name, url)), 1)
         ],
     }
+    title = f"{project_labels(projects, short=True)[slug]}: доходность"
     fill = {
-        "{{TITLE}}": e(f"{project_label(project, projects)}: доходность и просадка"),
+        "{{PAGETITLE}}": e(fit_title(f"{title} и просадка | {SITE_NAME}", f"{title} и просадка", title)),
+        "{{TITLE}}": e(f"{title} и просадка"),
         "{{DESCRIPTION}}": e(f"Доходность за всё время {growth}, месяцев в выборке: {life:.0f}, первый — "
                              f"{_month(project.first, MONTHS_RU)}. Статус: {status}. Доходность по месяцам и сравнение с рынком."),
         "{{URL}}": url,
-        "{{NAME}}": e(project.name),
+        "{{NAME}}": e(labels[slug]),
         "{{LEAD}}": e(lead),
         "{{PERIOD}}": period,
         FONTS_MARK: FONTS,
@@ -906,12 +1033,9 @@ def page_press_release(request: Request, year: str, month: str, day: str) -> Res
     date = f"{day}.{month}.{year}"
     headline, pdf = press_releases().get((year, month, day), (f"Пресс-релиз от {date}", None))
     head = seo_head(
-        title=f"{headline} | {SITE_NAME}",
+        title=fit_title(f"{headline} | {SITE_NAME}", headline),
         headline=headline,
-        description=(
-            f"Пресс-релиз {SITE_NAME} от {date}: {headline}. "
-            "Аналитика рынка алгоритмического трейдинга криптовалют."
-        ),
+        description=f"Пресс-релиз {SITE_NAME} от {date}: {headline}. Аналитика рынка алготрейдинга криптовалют.",
         path=f"/pr/{year}/{month}/{day}",
         published=f"{year}-{month}-{day}",
         pdf=pdf,
