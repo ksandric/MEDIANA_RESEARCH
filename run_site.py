@@ -10,12 +10,13 @@ import math
 import mimetypes
 import re
 import subprocess
+import time
 from bisect import bisect_right
 from collections import Counter
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from email.utils import formatdate
+from email.utils import formatdate, parsedate_to_datetime
 from functools import lru_cache
 from pathlib import Path
 from statistics import quantiles
@@ -39,6 +40,8 @@ CHARTS_FILE = HTML_DIR / "charts.html"  # market charts in tabs on "/", filled f
 BTC_FILE = STATIC_DIR / "btc-usd.csv"  # month-end bitcoin price, kept by sync_btc.py
 PROJECTS_FILE = HTML_DIR / "projects.html"  # standalone page for the widget: /projects
 PROJECT_FILE = HTML_DIR / "project.html"  # page of one project: /projects/{slug}
+METHODOLOGY_FILE = HTML_DIR / "methodology.html"  # /methodology
+SHARE_DIR = STATIC_DIR / "images" / "share"  # pictures for links, drawn by make_share_images.py
 ARCHIVE_CSS_FILE = HTML_DIR / "archive.css"  # shared by the months before August 2026 and the press releases
 
 for _type, _suffix in (("image/avif", ".avif"), ("image/webp", ".webp"), ("font/woff2", ".woff2")):
@@ -48,7 +51,8 @@ SITE_URL = "https://mediana-research.com"
 INDEXNOW_KEY_FILE = BASE_DIR / "indexnow.key"  # IndexNow key: public by design, served at /<key>.txt
 SITE_NAME = "Mediana Research"
 ICON_URL = "/static/images/icon-180.png"
-SHARE_IMAGE_URL = f"{SITE_URL}/static/images/icon-512.png"
+LOGO_URL = f"{SITE_URL}/static/images/icon-512.png"
+STARTED = time.time()  # pages also depend on the code, and new code means a restart
 
 MONTHS_OF = ["января", "февраля", "марта", "апреля", "мая", "июня",
              "июля", "августа", "сентября", "октября", "ноября", "декабря"]
@@ -70,6 +74,7 @@ CHART_DATA_MARK = "<!--MX:CHARTDATA-->"
 RESEARCH_MARK = "<!--MX:RESEARCH-->"
 PROJECT_LINKS_MARK = "<!--MX:PROJECTLINKS-->"
 DATASET_MARK = "<!--MX:DATASET-->"
+SHARE_MARK = "<!--MX:SHARE-->"
 FONTS_MARK = "<!--MX:FONTS-->"
 # Headings of the research pages, put right while serving: the files keep the month alone in <h1>.
 RESEARCH_H1 = re.compile(rb'<h1>([^ <]+ 20\d\d)</h1>\s*<p class="sub">([^<]+)</p>')
@@ -117,6 +122,8 @@ NAV_CSS = """<style>
 .mr-nav a:hover{opacity:1;text-decoration:underline}
 .mr-nav a:first-child{margin-right:auto}
 .mr-nav.end div{padding-block:22px}
+.mr-nav .best{padding-bottom:0}
+.mr-nav .best a{margin:0;text-decoration:underline;text-underline-offset:3px}
 @media print{.mr-nav{display:none}}
 </style>"""
 
@@ -186,6 +193,28 @@ async def http_error(request: Request, exc: StarletteHTTPException) -> Response:
 
 # ---------------------------------------------------------------- SEO
 
+def share_image(name: str = "default") -> str:
+    """Address of the picture a link to the page shows; pages without their own share one."""
+    if not (SHARE_DIR / f"{name}.png").is_file():
+        name = "default"
+    return f"{SITE_URL}/static/images/share/{name}.png"
+
+
+def share_tags(image: str) -> str:
+    return (f'<meta property="og:image" content="{image}">\n'
+            '<meta property="og:image:width" content="1200">\n<meta property="og:image:height" content="630">\n'
+            '<meta name="twitter:card" content="summary_large_image">')
+
+
+def breadcrumb_list(*pages: tuple[str, str]) -> dict:
+    """schema.org path to a page; pages are (name, path) after the homepage."""
+    return {
+        "@context": "https://schema.org", "@type": "BreadcrumbList",
+        "itemListElement": [{"@type": "ListItem", "position": i, "name": name, "item": SITE_URL + path}
+                            for i, (name, path) in enumerate(((SITE_NAME, "/"), *pages), 1)],
+    }
+
+
 def fit_title(*options: str) -> str:
     """The first title search results show whole, or the last one."""
     return next((t for t in options if len(t) <= TITLE_LENGTH), options[-1])
@@ -203,6 +232,7 @@ def dataset(csv_file: Path, *, name: str, description: str, url: str) -> dict:
         "url": url,
         "inLanguage": "ru",
         "isAccessibleForFree": True,
+        "license": f"{SITE_URL}/methodology#usage",
         "keywords": ["алготрейдинг", "криптовалюты", "доходность", "просадка", "выживаемость проектов"],
         "variableMeasured": ["Доходность по месяцам, %", "Общая доходность, %", "Максимальная просадка, %",
                              "Срок жизни, мес.", "Коэффициент Шарпа"],
@@ -221,12 +251,14 @@ def ld_script(data: dict) -> str:
 
 
 def seo_head(*, title: str, headline: str, description: str, path: str,
-             published: Optional[str] = None, pdf: Optional[str] = None, data: Optional[dict] = None) -> bytes:
+             published: Optional[str] = None, pdf: Optional[str] = None, data: Optional[dict] = None,
+             image: Optional[str] = None) -> bytes:
     """<head> block for a research / press-release page.
 
     The tags are added while serving: a new month needs no manual SEO work.
     """
     url = SITE_URL + path
+    image = image or share_image()
     article = {
         "@context": "https://schema.org",
         "@type": "Article",
@@ -234,24 +266,17 @@ def seo_head(*, title: str, headline: str, description: str, path: str,
         "description": description,
         "inLanguage": "ru",
         "mainEntityOfPage": url,
-        "image": [SHARE_IMAGE_URL],
+        "image": [image],
         "author": {"@type": "Organization", "name": SITE_NAME, "url": SITE_URL + "/"},
         "publisher": {
             "@type": "Organization",
             "name": SITE_NAME,
-            "logo": {"@type": "ImageObject", "url": SHARE_IMAGE_URL},
+            "logo": {"@type": "ImageObject", "url": LOGO_URL},
         },
     }
     if published:
         article["datePublished"] = published
-    breadcrumbs = {
-        "@context": "https://schema.org",
-        "@type": "BreadcrumbList",
-        "itemListElement": [
-            {"@type": "ListItem", "position": 1, "name": SITE_NAME, "item": SITE_URL + "/"},
-            {"@type": "ListItem", "position": 2, "name": headline, "item": url},
-        ],
-    }
+    breadcrumbs = breadcrumb_list((headline, path))
     e = html.escape
     lines = [
         f"<title>{e(title)}</title>",
@@ -263,8 +288,7 @@ def seo_head(*, title: str, headline: str, description: str, path: str,
         f'<meta property="og:title" content="{e(headline)}"/>',
         f'<meta property="og:description" content="{e(description)}"/>',
         f'<meta property="og:url" content="{url}"/>',
-        f'<meta property="og:image" content="{SHARE_IMAGE_URL}"/>',
-        '<meta name="twitter:card" content="summary"/>',
+        share_tags(image),
         f'<link rel="icon" href="{ICON_URL}" type="image/png" sizes="180x180"/>',
         f'<link rel="apple-touch-icon" href="{ICON_URL}"/>',
     ]
@@ -291,7 +315,7 @@ def press_releases() -> dict[tuple[str, str, str], tuple[str, Optional[str]]]:
 
 
 @lru_cache(maxsize=200)
-def _research_figures(page: Path, csv_file: Path, index_page: Optional[Path], signature: tuple) -> str:
+def _research_figures(page: Path, csv_file: Path, index_page: Optional[Path], signature: tuple) -> list[tuple[str, str]]:
     text = re.sub(r"<[^>]+>", "", page.read_text(encoding="utf-8")).replace("\u2212", "-").replace("\u2013", "-")
 
     def told(number: str) -> bool:
@@ -307,20 +331,18 @@ def _research_figures(page: Path, csv_file: Path, index_page: Optional[Path], si
         average = f"{sum(working) / len(working):.1f}".replace(".", ",")
         if told(average.lstrip("-")) and (average[0] != "-" or average in text):
             sign = "" if average[0] == "-" or average == "0,0" else "+"
-            found.append(f"среднерыночная доходность {sign}{average}%".replace("-", "\u2212"))
+            found.append(("среднерыночная доходность", f"{sign}{average}%".replace("-", "\u2212")))
         if told(str(len(working))) and told(str(len(projects))):
-            found.append(f"работающих проектов — {len(working)} из {len(projects)}")
+            found.append(("работающих проектов", f"{len(working)} из {len(projects)}"))
     if index_page and (series := INDEX_SERIES.search(index_page.read_text(encoding="utf-8"))):
         value = dict(json.loads(series[1])).get(month)
         if value is not None and told(balance := f"{value:.2f}".replace(".", ",")):
-            found.append(f"индекс MEDIANA — {balance}$")
-    if found and not found[0].startswith("среднерыночная"):
-        found.append("анализ доходности и выживаемости")
-    return ", ".join(found)
+            found.append(("индекс MEDIANA", f"{balance}$"))
+    return found
 
 
-def research_figures(year: str, month: str) -> str:
-    """Main figures of a month for its description, counted from the month's CSV.
+def research_figures(year: str, month: str) -> list[tuple[str, str]]:
+    """Main figures of a month, (name, value), for its description and share picture, counted from the month's CSV.
 
     Only those the page itself names: the table may change after the research is out.
     """
@@ -328,7 +350,7 @@ def research_figures(year: str, month: str) -> str:
     if not page.is_file():
         page = HTML_DIR / f"{month}{year}.html"
     if not page.is_file() or not csv_file.is_file():
-        return ""
+        return []
     draft = latest_draft()
     return _research_figures(page, csv_file, draft, _signature(page, csv_file, draft))
 
@@ -338,7 +360,12 @@ def research_head(year: str, month: str) -> bytes:
     pdf = research_pdf(year, month)
     csv_file = STATIC_DIR / f"mediana-research_{month}{year}.csv"
     path = research_path(year, month) or f"/article/{year}/{month}"
-    figures = research_figures(year, month) or "доходность, убыточность и выживаемость проектов, индекс MEDIANA"
+    known = research_figures(year, month)
+    figures = ", ".join(f"{name} {value}" if "доходность" in name else f"{name} — {value}" for name, value in known)
+    if not known:
+        figures = "доходность, убыточность и выживаемость проектов, индекс MEDIANA"
+    elif "доходность" not in known[0][0]:
+        figures += ", анализ доходности и выживаемости"
     return seo_head(
         title=f"Рынок алготрейдинга криптовалют, {period} | {SITE_NAME}",
         headline=f"Рынок алгоритмического трейдинга криптовалют: исследование за {period}",
@@ -347,6 +374,8 @@ def research_head(year: str, month: str) -> bytes:
             + ("Отчёт в PDF, данные в CSV." if pdf else "Данные в CSV.")
         ),
         path=path,
+        published=research_date(year, month),
+        image=share_image(month + year),
         pdf=pdf,
         data=dataset(
             csv_file,
@@ -373,19 +402,20 @@ def pdf_canonical(name: str) -> Optional[str]:
 # ---------------------------------------------------------------- pages
 
 def page_nav(section: str, title: str, older: Optional[tuple[str, str]], newer: Optional[tuple[str, str]],
-             files: list[tuple[str, str]]) -> tuple[bytes, bytes]:
+             files: list[tuple[str, str]], more: str = "") -> tuple[bytes, bytes]:
     """Bars above and below a page: the way to the homepage, the neighbouring pages and the files; links are (address, text)."""
     def link(address: str, text: str) -> str:
         return f'<a href="{address}">{html.escape(text)}</a>'
 
-    top = [link("/", "MEDIANA RESEARCH"), link(section, title), link("/projects", "Все проекты")]
+    top = [link("/", "MEDIANA RESEARCH"), link(section, title), link("/projects", "Все проекты"),
+           link("/methodology", "Методология")]
     end = [link(older[0], "← " + older[1]) if older else link(section, title)]
     end += [link(*f) for f in files]
     if newer:
         end.append(link(newer[0], newer[1] + " →"))
     return (
         f'{NAV_CSS}<nav class="mr-nav" aria-label="Разделы сайта"><div>{"".join(top)}</div></nav>'.encode(),
-        f'<nav class="mr-nav end" aria-label="Соседние страницы"><div>{"".join(end)}</div></nav>'.encode(),
+        f'<nav class="mr-nav end" aria-label="Соседние страницы">{more}<div>{"".join(end)}</div></nav>'.encode(),
     )
 
 
@@ -401,7 +431,80 @@ def research_nav(year: str, month: str) -> tuple[bytes, bytes]:
         raise HTTPException(status_code=404)
     older, newer = neighbours([(r.path, r.period.capitalize()) for r in months], i)
     files = [(f"/{name}", kind) for name, kind in ((months[i].pdf, "PDF"), (months[i].csv, "CSV")) if name]
-    return page_nav("/#research", "Все исследования", older, newer, files)
+    return page_nav("/#research", "Все исследования", older, newer, files, best_projects(year, month))
+
+
+def best_projects(year: str, month: str) -> str:
+    """Links to the projects with the best returns of a month, by the month's own CSV."""
+    csv_file, newest = STATIC_DIR / f"mediana-research_{month}{year}.csv", latest_csv()
+    if not newest or not csv_file.is_file():
+        return ""
+    then, now = (_projects_of(f, _signature(f)) for f in (csv_file, newest))
+    working = sorted((p for p in then if p.last == f"{month}.{year[2:]}"), key=lambda p: -p.returns[-1])
+    links = []
+    for p in working:
+        # The address of today; a namesake is told apart by its first month
+        same = [q for q in now if q.name == p.name and q.first == p.first]
+        if len(same) == 1 and len(links) < 5:
+            links.append(f'<a href="/projects/{same[0].slug}">{html.escape(short_name(p))}</a> <span>{_percent(p.returns[-1])}</span>')
+    return f'<div class="best"><span>Лучшие за месяц:</span>{"".join(f"<span>{x}</span>" for x in links)}</div>' if links else ""
+
+
+@lru_cache(maxsize=4)
+def _link_names(csv_file: Path, signature: tuple) -> tuple[re.Pattern, dict[str, str]]:
+    projects = _projects_of(csv_file, signature)
+    owners: dict[str, set[str]] = {}
+    for p in projects:
+        for name in (p.name, short_name(p)):
+            owners.setdefault(name, set()).add(p.slug)
+    # A name shared by several projects stays in the pattern without an address: it must not turn into a link
+    # to a project whose name is a part of it. Names of up to five letters may be ordinary words.
+    names = {name: slugs.copy().pop() if len(slugs) == 1 else "" for name, slugs in owners.items() if len(name) > 5}
+    longest_first = "|".join(re.escape(html.escape(n)) for n in sorted(names, key=len, reverse=True))
+    return re.compile(rf"(?<!\w)(?:{longest_first})(?!\w)"), names
+
+
+def link_projects(page: str) -> str:
+    """The first mention of every project in the text of a research becomes a link to its page."""
+    newest = latest_csv()
+    start = page.find("<main")
+    if not newest or start < 0:
+        return page
+    pattern, names = _link_names(newest, _signature(newest))
+    if not names:
+        return page
+    linked: set[str] = set()
+
+    def link(m: re.Match) -> str:
+        slug = names[html.unescape(m[0])]
+        if not slug or slug in linked:
+            return m[0]
+        linked.add(slug)
+        return f'<a href="/projects/{slug}">{m[0]}</a>'
+
+    closed = {"a", "script", "style", "svg", "h1", "h2", "h3", "button", "summary"}
+    inside: list[str] = []  # open tags whose text stays as it is
+    parts = re.split(r"(<!--.*?-->|<script\b.*?</script>|<style\b.*?</style>|<[^>]+>)", page[start:], flags=re.S)
+    for i, part in enumerate(parts):
+        if i % 2:
+            if (tag := re.match(r"<(/?)([a-z0-9]+)", part)) and tag[2] in closed and not part.startswith(("<script", "<style")):
+                if not tag[1]:
+                    inside.append(tag[2])
+                elif tag[2] in inside:
+                    inside.remove(tag[2])
+        elif not inside:
+            parts[i] = pattern.sub(link, part)
+    return page[:start] + "".join(parts)
+
+
+def not_modified(request: Request, etag: str, modified: str) -> bool:
+    """Whether the copy the browser or the search robot has is still good."""
+    if tags := request.headers.get("if-none-match"):
+        return etag in tags
+    try:
+        return parsedate_to_datetime(request.headers["if-modified-since"]) >= parsedate_to_datetime(modified)
+    except (KeyError, TypeError, ValueError, IndexError):
+        return False
 
 
 def press_nav(key: tuple[str, str, str]) -> tuple[bytes, bytes]:
@@ -414,23 +517,27 @@ def press_nav(key: tuple[str, str, str]) -> tuple[bytes, bytes]:
     return page_nav("/#press", "Все пресс-релизы", *neighbours(pages, dates.index(key)), [(f"/{pdf}", "PDF")] if pdf else [])
 
 
-def html_page(request: Request, path: Path, head: bytes, nav: tuple[bytes, bytes]) -> Response:
+def html_page(request: Request, path: Path, head: bytes, nav: tuple[bytes, bytes],
+              projects: bool = False) -> Response:
     if not path.is_file():
         raise HTTPException(status_code=404)
     stat = path.stat()
     css = ARCHIVE_CSS_FILE.read_bytes()
-    # "nav2" names the page layout: change it when the code below starts building pages differently.
-    key = f"nav2-{stat.st_mtime_ns}-{stat.st_size}-".encode() + b"".join((head, METRIKA, css, *nav))
+    # "nav3" names the page layout: change it when the code below starts building pages differently.
+    newest = latest_csv() if projects else None
+    key = f"nav3-{stat.st_mtime_ns}-{stat.st_size}-{_signature(newest)}-".encode() + b"".join((head, METRIKA, css, *nav))
     etag = '"' + hashlib.md5(key).hexdigest() + '"'
     headers = {
         "ETag": etag,
-        "Last-Modified": formatdate(stat.st_mtime, usegmt=True),
+        "Last-Modified": formatdate(max(stat.st_mtime, STARTED), usegmt=True),
         "Cache-Control": "public, max-age=300",
     }
-    if etag in request.headers.get("if-none-match", ""):
+    if not_modified(request, etag, headers["Last-Modified"]):
         return Response(status_code=304, headers=headers)
 
     data = path.read_bytes().replace(ARCHIVE_CSS_MARK, css)
+    if projects:
+        data = link_projects(data.decode("utf-8")).encode()
     if b"mc.yandex.ru/metrika" not in data:  # May 2023 has the counter in its file
         head += b"\n" + METRIKA
     if b'name="description"' in head:
@@ -692,12 +799,17 @@ def research_list() -> str:
         for year, items in years.items())
 
 
+def short_name(project: Project) -> str:
+    """Name without its "(ex. ...)" part."""
+    return OLD_NAME.sub("", project.name).strip(" ,") or project.name
+
+
 def project_labels(projects: list[Project], short: bool = False) -> dict[str, str]:
     """Names for titles and lists by address, all different; short ones go without "(ex. ...)".
 
     Namesakes also get their first month, or all their months when the first one is the same.
     """
-    names = {p.slug: (OLD_NAME.sub("", p.name).strip(" ,") if short else "") or p.name for p in projects}
+    names = {p.slug: short_name(p) if short else p.name for p in projects}
     same = Counter(name.lower() for name in names.values())
     started = Counter((names[p.slug].lower(), p.first) for p in projects)
     labels: dict[str, str] = {}
@@ -768,7 +880,7 @@ def _render(template: Path, csv: Optional[Path], draft: Optional[Path], months: 
         )
         if template == PROJECTS_FILE:  # there the widget comes right after <h1>
             widget = WIDGET_H3.sub(r"<h2>\1</h2>", widget)
-            page = page.replace(DATASET_MARK, ld_script(dataset(
+            page = page.replace(DATASET_MARK, ld_script(breadcrumb_list(("Проекты", "/projects"))) + "\n" + ld_script(dataset(
                 csv,
                 name="Доходность алготрейдинговых проектов криптовалют по месяцам",
                 description=(f"Доходность всех алготрейдинговых проектов из выборки {SITE_NAME} по месяцам с мая 2021 года: "
@@ -785,6 +897,7 @@ def _render(template: Path, csv: Optional[Path], draft: Optional[Path], months: 
         .replace(RESEARCH_MARK, months)
         .replace(PROJECT_LINKS_MARK, "")
         .replace(DATASET_MARK, "")
+        .replace(SHARE_MARK, share_tags(share_image()))
         .replace(CHARTS_MARK, charts)
         .replace(EXPLORER_MARK, widget)
         .encode()
@@ -793,7 +906,7 @@ def _render(template: Path, csv: Optional[Path], draft: Optional[Path], months: 
 
 
 def packed(body: bytes, signature: tuple) -> CachedPage:
-    newest = max(mtime for _, mtime, _ in signature) / 1e9
+    newest = max(STARTED, max(mtime for _, mtime, _ in signature) / 1e9)
     return CachedPage(
         body=body,
         gzipped=gzip.compress(body, compresslevel=9, mtime=0),
@@ -817,7 +930,7 @@ def cached_html(request: Request, page: CachedPage) -> Response:
         "Cache-Control": "public, max-age=300",
         "Vary": "Accept-Encoding",
     }
-    if page.etag in request.headers.get("if-none-match", ""):
+    if not_modified(request, page.etag, page.modified):
         return Response(status_code=304, headers=headers)
     body = page.body
     if "gzip" in request.headers.get("accept-encoding", ""):
@@ -838,7 +951,24 @@ def page_projects(request: Request) -> Response:
     return cached_html(request, rendered_page(PROJECTS_FILE))
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=1)
+def _methodology(signature: tuple) -> CachedPage:
+    fill = {
+        FONTS_MARK: FONTS,
+        SHARE_MARK: share_tags(share_image()),
+        "<!--MX:METRIKA-->": METRIKA.decode(),
+        "<!--MX:CRUMBS-->": ld_script(breadcrumb_list(("Методология", "/methodology"))),
+    }
+    page = re.sub(r"<!--MX:[A-Z]+-->", lambda m: fill[m[0]], METHODOLOGY_FILE.read_text(encoding="utf-8"))
+    return packed(page.encode(), signature)
+
+
+@app.api_route("/methodology", methods=["GET", "HEAD"])
+def page_methodology(request: Request) -> Response:
+    return cached_html(request, _methodology(_signature(METHODOLOGY_FILE)))
+
+
+@lru_cache(maxsize=60)
 def _projects_of(csv: Path, signature: tuple) -> list[Project]:
     return project_list(csv.read_text(encoding="utf-8-sig"))
 
@@ -967,19 +1097,17 @@ def _project_page(slug: str, csv_file: Path, signature: tuple) -> CachedPage:
     site = row[1].strip() if len(row) > 1 else ""
     if re.match(r"https?://", site):
         links.insert(0, (site, "Мониторинг проекта ↗", ' rel="nofollow noopener" target="_blank"'))
+    by_name = sorted(projects, key=lambda p: p.name.lower())
+    place = by_name.index(project)
     peers = [p for p in projects if p.first == project.first and p.slug != slug]
     labels = project_labels(projects)
     links += [(f"/projects/{p.slug}", labels[p.slug], "") for p in sorted(peers, key=lambda p: not p.active)[:8]]
+    # The next two by name, in a circle: so every project is linked from somewhere besides the full list
+    near = [by_name[(place + i) % len(by_name)] for i in (1, 2)]
+    links += [(a, labels[p.slug], "") for p in near if p.slug != slug and (a := f"/projects/{p.slug}") not in {x[0] for x in links}]
 
     url = f"{SITE_URL}/projects/{slug}"
-    crumbs = {
-        "@context": "https://schema.org", "@type": "BreadcrumbList",
-        "itemListElement": [
-            {"@type": "ListItem", "position": i, "name": name, "item": item}
-            for i, (name, item) in enumerate(
-                ((SITE_NAME, SITE_URL + "/"), ("Проекты", SITE_URL + "/projects"), (project.name, url)), 1)
-        ],
-    }
+    crumbs = breadcrumb_list(("Проекты", "/projects"), (project.name, f"/projects/{slug}"))
     title = f"{project_labels(projects, short=True)[slug]}: доходность"
     fill = {
         "{{PAGETITLE}}": e(fit_title(f"{title} и просадка | {SITE_NAME}", f"{title} и просадка", title)),
@@ -991,6 +1119,7 @@ def _project_page(slug: str, csv_file: Path, signature: tuple) -> CachedPage:
         "{{LEAD}}": e(lead),
         "{{PERIOD}}": period,
         FONTS_MARK: FONTS,
+        SHARE_MARK: share_tags(share_image()),
         "<!--MX:METRIKA-->": METRIKA.decode(),
         "<!--MX:BREADCRUMBS-->": json.dumps(crumbs, ensure_ascii=False).replace("</", "<\\/"),
         "<!--MX:STATS-->": "".join(f"<div><b>{value}</b><span>{name}</span></div>" for value, name in stats),
@@ -1011,7 +1140,8 @@ def page_project(request: Request, slug: str) -> Response:
     if not project:
         raise HTTPException(status_code=404)
     if project.slug != slug:
-        return RedirectResponse(f"/projects/{project.slug}", status_code=302)
+        # For good, but remembered for a day only: the name may go to another project later
+        return RedirectResponse(f"/projects/{project.slug}", status_code=301, headers={"Cache-Control": f"max-age={DAY}"})
     return cached_html(request, _project_page(slug, csv_file, _signature(PROJECT_FILE, csv_file)))
 
 
@@ -1023,7 +1153,7 @@ def page_article(request: Request, year: str, month: str) -> Response:
         # The month moved to /{year}/{month}: old links and search results follow it.
         return RedirectResponse(f"/{year}/{month}", status_code=301)
     return html_page(request, HTML_DIR / f"{month}{year}.html", research_head(year, month),
-                     research_nav(year, month))
+                     research_nav(year, month), projects=True)
 
 
 @app.api_route("/pr/{year}/{month}/{day}", methods=["GET", "HEAD"])
@@ -1051,7 +1181,8 @@ def page_research(request: Request, year: str, month: str) -> Response:
     """
     if not re.fullmatch(r"\d{4}", year) or not re.fullmatch(r"0[1-9]|1[0-2]", month):
         raise HTTPException(status_code=404)
-    return html_page(request, research_draft(year, month), research_head(year, month), research_nav(year, month))
+    return html_page(request, research_draft(year, month), research_head(year, month), research_nav(year, month),
+                     projects=True)
 
 
 # ---------------------------------------------------------------- robots, sitemap, files
@@ -1085,6 +1216,35 @@ def commit_times() -> dict[str, int]:
     return times
 
 
+@lru_cache(maxsize=1)
+def first_commits() -> dict[str, str]:
+    """Day every page was first committed, 2026-12-21. Files of the very first commit are left out:
+    they are older than the repository, and git does not know their dates."""
+    try:
+        log = subprocess.run(
+            ["git", "log", "--reverse", "--format=@%ct %P", "--name-only", "--no-renames", "--", "static/html", "drafts"],
+            cwd=BASE_DIR, capture_output=True, text=True, encoding="utf-8", timeout=20, check=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    days: dict[str, str] = {}
+    day = ""
+    first = ""
+    for line in log.splitlines():
+        if line.startswith("@"):
+            day = datetime.fromtimestamp(int(line[1:].split()[0]), timezone.utc).date().isoformat()
+            first = first or day
+        elif line:
+            days.setdefault(line, day)
+    return {name: day for name, day in days.items() if day > first}
+
+
+def research_date(year: str, month: str) -> Optional[str]:
+    """Day a month's research came out, None where it is not known (everything before April 2026)."""
+    names = f"static/html/{month}{year}.html", f"drafts/mediana-research_{month}{year}.html"
+    return min((day for name in names if (day := first_commits().get(name))), default=None)
+
+
 def last_modified(*paths: Optional[Path]) -> str:
     """Date of the latest change to any of the files, for the sitemap."""
     times = commit_times()
@@ -1099,6 +1259,7 @@ def sitemap() -> Response:
     pages = [((0, 0, 0), "/", INDEX_FILE, CHARTS_FILE, EXPLORER_FILE, BTC_FILE, csv, latest_draft())]
     if csv:
         pages.append(((0, 0, 0), "/projects", PROJECTS_FILE, EXPLORER_FILE, csv))
+        pages.append(((0, 0, 0), "/methodology", METHODOLOGY_FILE))
         # A closed project's page stays as it is, so it goes without a date
         pages += [((9999, 0, 0), f"/projects/{p.slug}", *([csv] if p.active else []))
                   for p in _projects_of(csv, _signature(csv))]

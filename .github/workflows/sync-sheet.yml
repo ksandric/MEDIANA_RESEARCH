@@ -35,9 +35,15 @@ jobs:
       - name: Rebuild the list of months in README
         run: python update_readme.py
 
+      - name: Draw share pictures of new months
+        continue-on-error: true   # without a picture a page shows the common one
+        run: |
+          pip install --quiet -r requirements.txt pillow==13.0.0
+          python make_share_images.py
+
       - name: Commit if changed
         run: |
-          git add static/*.csv README.md
+          git add static/*.csv static/images/share README.md
           if git diff --cached --quiet; then
             echo "No changes"
             exit 0

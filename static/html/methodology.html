@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<!-- /methodology: the wording comes from the published research; run_site.py fills in the marks. -->
+<title>Методология и индекс MEDIANA: как мы считаем | Mediana Research</title>
+<meta name="description" content="Как Mediana Research отбирает алготрейдинговые проекты и считает доходность, выживаемость и индекс MEDIANA. Источники данных, их уточнение и условия использования.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="canonical" href="https://mediana-research.com/methodology">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Mediana Research">
+<meta property="og:locale" content="ru_RU">
+<meta property="og:title" content="Методология и индекс MEDIANA: как мы считаем">
+<meta property="og:description" content="Отбор проектов, доходность, выживаемость, индекс MEDIANA и условия использования данных.">
+<meta property="og:url" content="https://mediana-research.com/methodology">
+<!--MX:SHARE-->
+<link rel="icon" href="/static/images/icon-180.png" type="image/png" sizes="180x180">
+<link rel="apple-touch-icon" href="/static/images/icon-180.png">
+<meta name="theme-color" content="#332b40">
+<!--MX:FONTS-->
+<!--MX:CRUMBS-->
+<style>
+:root{--bg:#f6f5f9;--surface:#fff;--ink:#1f1a29;--muted:#6d6779;--line:#e7e3ee;--accent:#6a4cf0}
+@media (prefers-color-scheme:dark){:root{--bg:#131019;--surface:#1d1926;--ink:#edeaf4;--muted:#a8a1b6;--line:#2e283a;--accent:#ab98ff;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.65 "Raleway",system-ui,-apple-system,"Segoe UI",sans-serif;font-feature-settings:"lnum" 1;-webkit-font-smoothing:antialiased}
+.wrap{max-width:820px;margin:0 auto;padding:0 20px}
+.top{color:#fff;background:linear-gradient(160deg,#3b3149 0%,#332b40 45%,#1c1725 100%)}
+.top .wrap{max-width:1120px;display:flex;align-items:center;justify-content:space-between;gap:16px;padding-block:20px}
+.top a{color:#fff;text-decoration:none}
+.brand{font-weight:800;letter-spacing:.14em;font-size:14px}
+.top nav{display:flex;gap:22px;font-size:14px;font-weight:600}
+main.wrap{padding-block:28px 64px}
+main a{color:var(--accent);font-weight:600}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
+.crumbs{margin:0;font-size:14px;color:var(--muted)}
+h1{margin:10px 0 0;font-size:clamp(28px,4.6vw,42px);line-height:1.15;font-weight:800}
+h2{margin:40px 0 8px;font-size:24px;line-height:1.25;font-weight:800;scroll-margin-top:16px}
+p{margin:0 0 12px}
+.lead{margin:14px 0 0;color:var(--muted)}
+li{margin:0 0 6px}
+footer{color:rgba(255,255,255,.6);background:#1c1725;font-size:14px}
+footer .wrap{max-width:1120px;padding-block:18px}
+footer a{color:#fff}
+@media (max-width:640px){.top nav a:not(:first-child){display:none}}
+</style>
+<!--MX:METRIKA-->
+</head>
+<body>
+
+<div class="top">
+  <div class="wrap">
+    <a class="brand" href="/">MEDIANA RESEARCH</a>
+    <nav>
+      <a href="/#research">Исследования</a>
+      <a href="/projects">Все проекты</a>
+      <a href="https://t.me/MedianaResearch">Telegram</a>
+    </nav>
+  </div>
+</div>
+
+<main class="wrap">
+  <p class="crumbs"><a href="/">Mediana Research</a> / Методология</p>
+  <h1>Методология исследования и индекс MEDIANA</h1>
+  <p class="lead">Mediana Research — исследовательская компания, изучающая рынок алгоритмического трейдинга криптовалют. Исследование ведётся с мая 2021 года и выходит по итогам каждого месяца.</p>
+
+  <h2 id="sources">Источники данных</h2>
+  <p>В основу исследования ложатся данные из публичных и частично публичных мониторингов алготрейдинговых проектов, которые привлекают инвесторов через системы копирования, протокол API и передачу средств в доверительное управление. Используются только открытые источники.</p>
+
+  <h2 id="selection">Какие проекты попадают в выборку</h2>
+  <ul>
+    <li>Достоверно известно, что за время наблюдения к проекту подключился хотя бы один инвестор.</li>
+    <li>Подключение открыто и для других участников рынка.</li>
+  </ul>
+  <p>Для сравнения в выборку включены также несколько крупных игроков фондового рынка и Forex. Список проектов с показателями — на странице <a href="/projects">всех проектов</a>.</p>
+
+  <h2 id="survival">Работающие и «умершие» проекты</h2>
+  <p>Проект считается «умершим», если удалён его мониторинг, остановлены торги или получена ликвидация. К «умершим» относятся и проекты без торгов три месяца подряд. Выживаемость — доля работающих проектов от всех, которые есть в выборке.</p>
+
+  <h2 id="returns">Доходность</h2>
+  <p>Среднерыночная доходность за месяц — среднее арифметическое месячной доходности работающих проектов, без учёта «смертности».</p>
+  <p>Среднемесячная доходность проекта — его общая доходность при неизменном балансе и с учётом сложного процента, делённая на количество месяцев работы. Если она ниже нуля, проект относится к потенциально убыточным.</p>
+  <p>Просадка рассчитана по помесячным данным, поэтому может быть меньше реальной внутримесячной.</p>
+
+  <h2 id="index">Индекс MEDIANA</h2>
+  <p>Индекс отражает эффективность всех проектов накопительным итогом. Исходный баланс в 1000$ условно инвестирован 1 апреля 2022 года и разделён на равные доли. Каждая доля зарабатывает или теряет в соответствии с месячным результатом своего проекта. Если проект «умирает», его доля условно «ликвидируется». Так индекс показывает положение дел на рынке в целом. График — <a href="/#charts">на главной</a>.</p>
+
+  <h2 id="revisions">Уточнение данных</h2>
+  <p>Новые проекты вносятся в таблицу вместе с историей доходности. Поэтому показатели прошлых месяцев на графиках могут отличаться от опубликованных ранее. Опубликованные выпуски и значения индекса MEDIANA не пересчитываются.</p>
+
+  <h2 id="usage">Использование данных</h2>
+  <p>Данные исследований могут быть использованы публично при указании цитаты и ссылки на источник. Файлы CSV доступны рядом с каждым <a href="/#research">исследованием</a>.</p>
+
+  <h2 id="risk">О рисках</h2>
+  <p>Прошлая доходность не гарантирует будущую. Исследование описывает результаты проектов по открытым данным и не обещает такого же результата.</p>
+
+  <h2 id="contact">Связаться и добавить проект</h2>
+  <p>Новости и связь — в <a href="https://t.me/MedianaResearch">Telegram-канале @MedianaResearch</a>. Проект можно добавить в исследование <a href="https://forms.gle/Hv8HfFhzjxoeM9nX9">через форму</a>.</p>
+</main>
+
+<footer>
+  <div class="wrap">© Mediana Research · <a href="/">mediana-research.com</a></div>
+</footer>
+
+</body>
+</html>

@@ -8,7 +8,7 @@
 
 [![Website](https://img.shields.io/badge/Сайт-mediana--research.com-332b40?style=for-the-badge&logo=google-chrome&logoColor=white)](https://mediana-research.com/)
 [![Telegram](https://img.shields.io/badge/Telegram-@MedianaResearch-229ED9?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/MedianaResearch)
-[![Methodology](https://img.shields.io/badge/Методология-OSINT-ffc857?style=for-the-badge&labelColor=332b40&color=ffc857)](https://mediana-research.com/#about)
+[![Methodology](https://img.shields.io/badge/Методология-OSINT-ffc857?style=for-the-badge&labelColor=332b40&color=ffc857)](https://mediana-research.com/methodology)
 [![FastAPI](https://img.shields.io/badge/Powered%20by-FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 
 <p align="center">
